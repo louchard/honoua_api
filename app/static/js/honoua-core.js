@@ -4350,6 +4350,7 @@ function aggregateHistoryByPeriod(items) {
    * Récupére l'historique et met à  jour le bloc Budget.
    */
   async function refreshBudgetFromApi() {
+    if (document.body.classList.contains('suivico2-page')) return; // A07 V11: dashboard owner
     const $budgetStatus = document.getElementById('budget-status');
 
     if (!$budgetStatus || typeof cartSync === 'undefined') return;
@@ -4724,6 +4725,7 @@ function setupEvolutionPeriodToggle() {
 /* -------- 7) Initialisation -------- */
 
 document.addEventListener("DOMContentLoaded", () => {
+  if (document.body.classList.contains('suivico2-page')) return;
   setupEvolutionPeriodToggle();
   refreshEvolution("month");
 });
@@ -4751,7 +4753,7 @@ function personalChallenges(rows, now = new Date(), error = '') {
   if (!reason && periods.some(group=>!group.length))
     reason='Il faut des paniers enregistrés en '+label(last-1)+' et en '+label(last)+'.';
   function compare(icon,name,field,unit,scale) {
-    const card={icon,name,status:'attente',message:reason};
+    const card={icon,name,status:'non_qualifiable',message:reason};
     if (reason) return card;
     if (periods.some(group=>group.some(r=>!Number.isFinite(r[field]) || r[field]<=0)))
       return {...card,message:'Mesure nulle ou manquante. Comparaison indisponible.'};
@@ -4766,7 +4768,7 @@ function personalChallenges(rows, now = new Date(), error = '') {
   }
   return [
     compare('🌱','Réduire de 10 % le CO₂ des paniers','total_co2_g','kg CO₂e',1),
-    {icon:'🌍',name:'Une semaine 100 % locale',status:'indisponible',
+    {icon:'🌍',name:'Une semaine 100 % locale',status:'non_qualifiable',
      message:'Le suivi ne fournit pas l’origine de chaque produit.'},
     compare('🚲','Réduire de 10 % la distance cumulée','total_distance_km','km',100)
   ];
@@ -4775,21 +4777,21 @@ function personalChallenges(rows, now = new Date(), error = '') {
 // 2) Helpers d'affichage
 function getChallengeStatusMeta(status) {
   switch (status) {
-    case "attente": return {label:"En attente",className:""};
-    case "indisponible": return {label:"Indisponible",className:""};
+    case "qualifiable": return {label:"Qualifiable",className:"status-en-cours"};
+    case "non_qualifiable": return {label:"Non qualifiable",className:""};
     case "reussi":
       return { label: "Réussi", className: "status-reussi" };
     case "non_atteint":
       return { label: "Non atteint", className: "status-non-atteint" };
-    case "en_cours":
     default:
-      return { label: "En cours", className: "status-en-cours" };
+      return { label: "Non qualifiable", className: "" };
   }
 }
 
 function createCo2ChallengeCard(challenge) {
   const card = document.createElement("div");
   card.className = "co2-challenge-card";
+  card.dataset.status = challenge.status;
 
   const meta = getChallengeStatusMeta(challenge.status);
   const progress = Math.max(0, Math.min(challenge.progressPct || 0, 100));
@@ -4863,32 +4865,12 @@ if (renderedCount === 0) {
 }
 
 function setupCo2ChallengesMvp() {
-  const btn = document.getElementById('co2-challenges-refresh');
-  const list = document.getElementById('co2-challenges-list');
-  if (!btn || !list || btn.dataset.ready) return;
-  btn.dataset.ready='1';
-  let request=0;
-  async function refresh() {
-    const current=++request;
-    btn.disabled=true;
-    list.textContent='Lecture des paniers enregistrés…';
-    try {
-      const rows=await cartSync.read(200);
-      if (current===request) renderCo2ChallengesList(personalChallenges(rows));
-    } catch (e) {
-      const reason=e.code===401 ? 'Session indisponible. Accès au suivi suspendu.' :
-        'Lecture du suivi impossible. Réessayez la mise à jour.';
-      if (current===request) renderCo2ChallengesList(personalChallenges([],new Date(),reason));
-    } finally {
-      if (current===request) btn.disabled=false;
-    }
-  }
-  btn.addEventListener('click',refresh);
-  window.addEventListener('cart-confirmed',refresh);
-  window.addEventListener('pageshow',e=>{ if(e.persisted) refresh(); });
-  refresh();
+  return window.honouaHistory?.refresh();
 }
 window.setupCo2ChallengesMvp=setupCo2ChallengesMvp;
+window.honouaChallengeView = {
+  render: (rows, now, reason) => renderCo2ChallengesList(personalChallenges(rows, now, reason))
+};
 
 
 
