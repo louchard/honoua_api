@@ -177,10 +177,7 @@ console.log("[Honoua] build: 2026-01-09-H002");
 
   // Endpoints REST utilisés par le scanner
   const CO2_API_BASE = `${HONOUA_API_BASE}/api/v1/co2/product`;
-  const CART_HISTORY_ENDPOINT = `${HONOUA_API_BASE}/api/cart/history`;
 
-  // ✅ rend l’endpoint accessible aux autres scripts
-  window.CART_HISTORY_ENDPOINT = CART_HISTORY_ENDPOINT;
 
 
   
@@ -2834,7 +2831,8 @@ document.addEventListener('DOMContentLoaded', function () {
     // Anti-double-handler : on neutralise un onclick HTML/propriété s’il existe
     try { $validateBtn.onclick = null; $validateBtn.removeAttribute('onclick'); } catch (_) {}
 
-    $validateBtn.addEventListener('click', function () {
+    $validateBtn.addEventListener('click', async function (event) {
+      if ($validateBtn.disabled || event.detail > 1) return;
 
       // 1) Source de vérité du panier (ordre : co2Cart -> window.co2Cart -> localStorage)
       let cartNow =
@@ -2941,9 +2939,16 @@ document.addEventListener('DOMContentLoaded', function () {
         console.warn('[History] save/render failed', e);
       }
 
-      // Backend + rechargement historique (si dispo)
-      if (typeof saveCartHistoryFromCart === 'function') saveCartHistoryFromCart();
-      if (typeof loadCo2CartHistory === 'function') loadCo2CartHistory();
+      if (typeof cartSync === 'undefined') {
+        document.getElementById('sync-status').textContent = 'Panier non envoyé. Rechargez la page.';
+        return;
+      }
+      $validateBtn.disabled = true;
+      try {
+        await saveCartHistoryFromCart();
+      } finally {
+        setTimeout(() => { $validateBtn.disabled = false; }, 500);
+      }
 
     });
   }
@@ -2959,8 +2964,7 @@ function saveCartHistoryFromCart() {
   try {
     const totals = (typeof getCartTotals === 'function') ? getCartTotals() : null;
     if (!totals) {
-      console.warn('[Historique CO2] getCartTotals indisponible.');
-      return;
+      return cartSync.show('Panier non envoyé. Totaux indisponibles.');
     }
 
     const totalCo2G   = Number(totals.total_co2_g) || 0;
@@ -2976,7 +2980,7 @@ function saveCartHistoryFromCart() {
 
     // On n’enregistre pas un panier vide
     if (nbArticles <= 0 || totalCo2G <= 0) {
-      console.warn('[Historique CO2] Panier vide ou CO2=0 → skip save.');
+      cartSync.show('Panier non envoyé. Panier vide ou total CO₂ nul.');
       return;
     }
 
@@ -2996,34 +3000,11 @@ function saveCartHistoryFromCart() {
       tree_equivalent: Number.isFinite(treeEq) ? Number(treeEq) : 0
        };
 
-       return fetch((window.CART_HISTORY_ENDPOINT || CART_HISTORY_ENDPOINT), {
-      method: 'POST',
-      credentials: 'same-origin',
-     headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'X-Honoua-User-Id': (window.getHonouaUserId ? window.getHonouaUserId() : '')
-
-         },
-
-      body: JSON.stringify(payload)
-    })
-    .then(async (res) => {
-      if (res.ok) return;
-
-      // ✅ IMPORTANT : lire le détail FastAPI (souvent { detail: [...] })
-      let detail = null;
-      try { detail = await res.json(); } catch (_) {}
-
-      console.error('[Historique CO2] POST /api/cart/history erreur :', res.status, detail);
-    })
-    .catch((err) => {
-      console.error('[Historique CO2] POST /api/cart/history erreur réseau :', err);
-    });
-
-
-  } catch (err) {
-    console.error('[Historique CO2] saveCartHistoryFromCart erreur :', err);
+    if (payload.total_co2_g <= 0 || !Object.values(payload).every(v=>Number.isFinite(v) && v>=0))
+      return cartSync.show('Panier non envoyé. Totaux invalides.');
+    return cartSync.submit(payload);
+  } catch {
+    cartSync.show('Panier non envoyé. Vérifiez les données.');
   }
 }
 
@@ -3941,7 +3922,7 @@ function honouaRenderLastTwoCartsInReco() {
       ? ` — ≈ ${co2kg.toFixed(2).replace('.', ',')} kg CO₂e`
       : '';
 
-    return `• Panier ${idx + 1} (${fmtDate(h.ts)}) — ${label} produits${co2Txt}`;
+    return `• Panier ${idx + 1} (${fmtDate(h.ts)}) — ${Number(label)} produits${co2Txt}`;
   }).join('<br>');
 
   li.innerHTML = `<strong>Derniers paniers</strong><br>${lines}`;
@@ -3951,16 +3932,9 @@ function honouaRenderLastTwoCartsInReco() {
 // ==============================
 // A53 – Chargement de l'historique CO₂ (fiabilisé)
 // ==============================
-// Endpoint /api/cart/history absent en prod (404) : on désactive côté front pour éviter le spam réseau/console.
-// Le jour CO2 l’endpoint est disponible, repasser Ã  false.
-// ==============================
-// A53 — Chargement historique panier (API)
-// ==============================
-// Endpoint actif en PROD : on ne désactive plus par défaut.
-let __CO2_CART_HISTORY_DISABLED = false;
 
 async function loadCo2CartHistory(limit = 5) {
-  const $legacyList = document.getElementById('co2-cart-history-list');   // ex: page suivi-co2
+  const $legacyList = null; // Les archives locales ont leur propre rendu.
   const $reportList = document.getElementById('co2-report-history-list'); // scan-impact (rapport)
 
   // Aucun conteneur sur cette page → rien à faire
@@ -3979,44 +3953,8 @@ async function loadCo2CartHistory(limit = 5) {
     if ($reportList) $reportList.innerHTML = '';
   };
 
-    // Guard local : évite les erreurs CORS si l’API n’autorise pas http://localhost
   try {
-    const isLocal = (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
-    if (isLocal) {
-      const ep = new URL(CART_HISTORY_ENDPOINT, location.origin);
-      if (ep.origin !== location.origin) {
-        __CO2_CART_HISTORY_DISABLED = true;
-        renderHtml(`<p class="co2-cart-history-empty">Historique indisponible en local (CORS API).</p>`);
-        return;
-      }
-    }
-  } catch (_) {}
-
-
-  try {
-    const userId =
-      (window.getHonouaUserId && typeof window.getHonouaUserId === 'function')
-        ? window.getHonouaUserId()
-        : (localStorage.getItem('honoua_user_id') || '');
-
-    const resp = await fetch(`${CART_HISTORY_ENDPOINT}?limit=${limit}`, {
-      headers: {
-        'Accept': 'application/json',
-        'X-Honoua-User-Id': userId
-      }
-    });
-
-    if (!resp.ok) {
-      // 404 = endpoint non disponible : on désactive définitivement côté front
-      if (resp.status === 404) {
-        __CO2_CART_HISTORY_DISABLED = true;
-        renderHtml(`<p class="co2-cart-history-empty">Historique indisponible (API non activée).</p>`);
-        return;
-      }
-      throw new Error(`HTTP ${resp.status}`);
-    }
-
-    const items = await resp.json();
+    const items = await cartSync.read(limit);
 
     if (!Array.isArray(items) || items.length === 0) {
       renderHtml(`<p class="co2-cart-history-empty">Aucun historique disponible.</p>`);
@@ -4039,7 +3977,7 @@ async function loadCo2CartHistory(limit = 5) {
       card.innerHTML = `
         <div class="co2-cart-history-date">${dateTxt}</div>
         <div class="co2-cart-history-metrics">
-          🌿 ${co2Kg.toFixed(0).replace('.', ',')} kg
+          🌿 ${co2Kg.toFixed(3).replace('.', ',')} kg
           🚚 ${dist.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} km
           📍 ${avgDist.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} km moy.
         </div>
@@ -4065,7 +4003,10 @@ async function loadCo2CartHistory(limit = 5) {
 
 // Charger automatiquement l'historique au démarrage
 document.addEventListener("DOMContentLoaded", () => {
-  loadCo2CartHistory();
+  if (document.getElementById('co2-report-history-list')) {
+    addEventListener('cart-confirmed', () => loadCo2CartHistory());
+    loadCo2CartHistory();
+  }
 });
 
 
@@ -4411,58 +4352,9 @@ function aggregateHistoryByPeriod(items) {
   async function refreshBudgetFromApi() {
     const $budgetStatus = document.getElementById('budget-status');
 
-    if (__CO2_CART_HISTORY_DISABLED) {
-      if ($budgetStatus) {
-        $budgetStatus.textContent = "Budget indisponible pour le moment.";
-        $budgetStatus.classList.remove('status-green', 'status-orange');
-        $budgetStatus.classList.add('status-red');
-      }
-      return;
-    }
-
+    if (!$budgetStatus || typeof cartSync === 'undefined') return;
     try {
-
-             const userId =
-          (window.getHonouaUserId && typeof window.getHonouaUserId === 'function')
-            ? window.getHonouaUserId()
-            : (localStorage.getItem('honoua_user_id') || '');
-
-        const resp = await fetch(`${CART_HISTORY_ENDPOINT}?limit=100`, {
-          headers: {
-            'Accept': 'application/json',
-            'X-Honoua-User-Id': userId
-          }
-  
-        });
-
-    // Un Défis : auto-refresh aprés mise à  jour des données (guard anti-régression)
-    if (typeof buildChallengesFromAgg === "function" && typeof renderCo2ChallengesList === "function") {
-      renderCo2ChallengesList(buildChallengesFromAgg(window.__honouaSuiviAgg, window.__honouaSuiviTrend));
-    }
-
-      if (!resp.ok) {
-        if (resp.status === 404) {
-          __CO2_CART_HISTORY_DISABLED = true;
-          console.info('[Suivi CO2] /api/cart/history indisponible (404) -> historique désactivé côté front.');
-          if ($budgetStatus) {
-            $budgetStatus.textContent = "Budget indisponible pour le moment.";
-            $budgetStatus.classList.remove('status-green', 'status-orange');
-            $budgetStatus.classList.add('status-red');
-          }
-          return;
-        }
-
-        console.warn('[Suivi CO2] Erreur HTTP /api/cart/history :', resp.status);
-        if ($budgetStatus) {
-          $budgetStatus.textContent = "Budget indisponible (erreur de chargement).";
-          $budgetStatus.classList.remove('status-green', 'status-orange');
-          $budgetStatus.classList.add('status-red');
-        }
-        return;
-      }
-
-
-      const raw = await resp.json();
+      const raw = await cartSync.read(100);
       const items = normalizeHistoryResponse(raw);
 
       const agg = aggregateHistoryByPeriod(items);
@@ -4785,36 +4677,9 @@ function buildEvolutionSeriesFromAgg(agg, periodType) {
 async function refreshEvolution(periodType = "month") {
   currentEvolutionPeriodType = periodType;
 
-  if (__CO2_CART_HISTORY_DISABLED) {
-    // L’endpoint historique est indisponible : on évite les refetch et le spam console.
-    return;
-  }
-
+  if (!document.getElementById('sync-list')) return;
   try {
-    const userId =
-      (window.getHonouaUserId && typeof window.getHonouaUserId === "function")
-        ? window.getHonouaUserId()
-        : (localStorage.getItem("honoua_user_id") || "");
-
-    const resp = await fetch(`${CART_HISTORY_ENDPOINT}?limit=150`, {
-      headers: {
-        "Accept": "application/json",
-        "X-Honoua-User-Id": userId
-      }
-    });
-
-    if (!resp.ok) {
-      if (resp.status === 404) {
-        __CO2_CART_HISTORY_DISABLED = true;
-        console.info("[Evolution] /api/cart/history indisponible (404) -> évolution désactivée côté front.");
-        return;
-      }
-      console.warn("[Evolution] Erreur HTTP :", resp.status);
-      return;
-    }
-
-
-    const raw = await resp.json();
+    const raw = await cartSync.read(150);
     const items = normalizeHistoryResponse(raw);
 
     const agg = aggregateHistoryByPeriod(items);
@@ -4867,156 +4732,51 @@ document.addEventListener("DOMContentLoaded", () => {
    SUIVI CO₂ — BLOC 4 : Défis personnels (MVP – version finale)
    ============================================================================ */
 
-console.log("[Défis CO2][MVP] script inline chargé");
-
-// 1) Défis personnels statiques pour le MVP
-const PERSONAL_CHALLENGES_MVP = [
-  {
-    id: "reduce_10_percent_30_days",
-    icon: "🆙",
-    name: "Réduire ton CO₂ de 10 % sur 30 jours",
-    status: "en_cours",
-    progressPct: 63,
-    message: "Tu as réduit ton CO₂ de 7 %, objectif : 10 %. Continue !"
-  },
-  {
-    id: "local_week",
-    icon: "🅲",
-    name: "Une semaine 100 % locale",
-    status: "en_cours",
-    progressPct: 40,
-    message: "40 % de tes produits sont déjà locaux cette semaine."
-  },
-  {
-    id: "short_distance_month",
-    icon: "🚲",
-    name: "Limiter la distance moyenne des produits",
-    status: "reussi",
-    progressPct: 100,
-    message: "Bravo ! Ta distance moyenne est restée sous ton objectif ce mois-ci."
+// Deux mois civils terminés, dans le même fuseau quel que soit le navigateur.
+function personalChallenges(rows, now = new Date(), error = '') {
+  const fmt = new Intl.DateTimeFormat('fr-FR', {
+    year:'numeric', month:'2-digit', timeZone:'Europe/Paris'
+  });
+  const month = date => {
+    const parts = fmt.formatToParts(date);
+    const get = type => Number(parts.find(p=>p.type===type).value);
+    return get('year')*12 + get('month')-1;
+  };
+  const last = month(now)-1;
+  const label = m => fmt.format(new Date(Date.UTC(Math.floor(m/12),m%12,15)));
+  const periods = [last-1,last].map(m=>rows.filter(r=>month(new Date(r.created_at))===m));
+  let reason = error;
+  if (!reason && rows.length>=200) reason='Historique potentiellement incomplet (limite de 200 paniers).';
+  if (!reason && new Set(rows.map(r=>r.id)).size!==rows.length) reason='Reçus en double. Comparaison suspendue.';
+  if (!reason && periods.some(group=>!group.length))
+    reason='Il faut des paniers enregistrés en '+label(last-1)+' et en '+label(last)+'.';
+  function compare(icon,name,field,unit,scale) {
+    const card={icon,name,status:'attente',message:reason};
+    if (reason) return card;
+    if (periods.some(group=>group.some(r=>!Number.isFinite(r[field]) || r[field]<=0)))
+      return {...card,message:'Mesure nulle ou manquante. Comparaison indisponible.'};
+    const [a,b]=periods.map(group=>group.reduce((sum,r)=>sum+Math.round(r[field]*scale),0));
+    if (![a,b].every(v=>Number.isSafeInteger(v) && v>0 && v<Number.MAX_SAFE_INTEGER/1000))
+      return {...card,message:'Mesures non exploitables.'};
+    const reached = b*10<=a*9;
+    const value = n => (n/scale/(unit==='kg CO₂e'?1000:1)).toLocaleString('fr-FR',{maximumFractionDigits:3})+' '+unit;
+    return {...card,status:reached?'reussi':'non_atteint',
+      progressPct:Math.max(0,Math.min(100,Math.floor((a-b)*1000/a))),
+      message:label(last-1)+' · '+value(a)+' → '+label(last)+' · '+value(b)};
   }
-];
-
-// 1bis) Défis dynamiques (basés sur données réelles) — fallback sur MVP si données absentes
-function buildChallengesFromAgg(agg, trend) {
-  const monthSeries = agg?.seriesMonth || [];
-  const hasAtLeast2Months = monthSeries.length >= 2;
-
-  // Valeurs mois (via trend si dispo, sinon depuis monthSeries)
-  const last = trend?.lastMonth ? { period: trend.lastMonth, total_co2_g: trend.lastMonthCo2_g } : monthSeries[monthSeries.length - 1];
-  const prev = trend?.prevMonth ? { period: trend.prevMonth, total_co2_g: trend.prevMonthCo2_g } : monthSeries[monthSeries.length - 2];
-
-  // Helpers
-  const fmtKg = (g) => Math.round((Number(g) || 0) / 1000);
-  const fmtPct = (x) => Math.round((Number(x) || 0) * 100);
-
-  // --- Défi 1 : Réduire CO₂ de 10% (comparaison dernier mois vs précédent) ---
-  let reduceStatus = "en_cours";
-  let reduceProgress = 0;
-  let reduceMsg = "Historique insuffisant : il faut au moins 2 mois de données.";
-
-  if (hasAtLeast2Months && prev && Number(prev.total_co2_g) > 0) {
-    const lastG = Number(last?.total_co2_g) || 0;
-    const prevG = Number(prev.total_co2_g) || 0;
-
-    const achievedReduction = Math.max(0, (prevG - lastG) / prevG); // 0..1
-    const target = 0.10;
-
-    reduceProgress = Math.min(100, Math.round((achievedReduction / target) * 100));
-
-    if (achievedReduction >= target) {
-      reduceStatus = "reussi";
-      reduceMsg = `Bravo ! -${fmtPct(achievedReduction)}% vs ${prev.period} (objectif : -10%).`;
-    } else if (lastG > prevG) {
-      reduceStatus = "en_cours";
-      reduceProgress = 0;
-      reduceMsg = `CO₂ en hausse : ${fmtKg(lastG)} kg vs ${fmtKg(prevG)} kg (${prev.period}). Objectif : -10%.`;
-    } else {
-      reduceStatus = "en_cours";
-      reduceMsg = `Réduction actuelle : -${fmtPct(achievedReduction)}% (objectif : -10%). Continue.`;
-    }
-  }
-
-  // --- Défi 2 : Une semaine 100% locale (donnée indisponible pour l’instant) ---
-  // Respect contrainte : pas de spéculation, donc on affiche à  venir".
-  const localStatus = "non_atteint";
-  const localProgress = 0;
-  const localMsg = "à venir : l’origine/label et localé n’est pas encore enregistré dans les données.";
-
-  // --- Défi 3 : Réduire la distance totale (dernier mois vs précédent) ---
-  // Basé sur total_distance_km agréable  (déjà  calculé dans agg).
-  let distStatus = "en_cours";
-  let distProgress = 0;
-  let distMsg = "Historique insuffisant : il faut au moins 2 mois de données.";
-
-  if (hasAtLeast2Months) {
-    const lastPoint = agg.seriesMonth[agg.seriesMonth.length - 1];
-    const prevPoint = agg.seriesMonth[agg.seriesMonth.length - 2];
-
-    const lastKm = Number(lastPoint?.total_distance_km) || 0;
-    const prevKm = Number(prevPoint?.total_distance_km) || 0;
-
-    if (prevKm > 0) {
-      const achieved = Math.max(0, (prevKm - lastKm) / prevKm); // 0..1
-      // objectif MVP : -10% comme règle générique (pas d’objectif absolu en km)
-      const target = 0.10;
-
-      distProgress = Math.min(100, Math.round((achieved / target) * 100));
-
-      if (achieved >= target) {
-        distStatus = "reussi";
-        distMsg = `Bravo ! Distance en baisse de ${fmtPct(achieved)}% vs ${prevPoint.period}.`;
-      } else if (lastKm > prevKm) {
-        distStatus = "en_cours";
-        distProgress = 0;
-        distMsg = `Distance en hausse : ${Math.round(lastKm)} km vs ${Math.round(prevKm)} km (${prevPoint.period}).`;
-      } else {
-        distStatus = "en_cours";
-        distMsg = `Baisse actuelle : ${fmtPct(achieved)}% (objectif : 10%).`;
-      }
-    } else {
-      // cas où prevKm=0 : on ne peut pas calculer un % fiable
-      distStatus = "en_cours";
-      distProgress = 0;
-      distMsg = `Distance dernier mois : ${Math.round(lastKm)} km (base précédente nulle).`;
-    }
-  }
-
-  // Si aucune donnée d’agrégation exploitable, fallback sur challenges statiques
-  if (!monthSeries.length) return PERSONAL_CHALLENGES_MVP;
-
   return [
-    {
-      id: "reduce_10_percent_30_days",
-      icon: "Co²",
-      name: "Réduire ton CO₂ de 10 % (dernier mois vs précédent)",
-      status: reduceStatus,
-      progressPct: reduceProgress,
-      message: reduceMsg
-    },
-    {
-      id: "local_week",
-      icon: "🏆",
-      name: "Une semaine 100 % locale (Ã  venir)",
-      status: localStatus,
-      progressPct: localProgress,
-      message: localMsg
-    },
-    {
-      id: "short_distance_month",
-      icon: "🚲",
-      name: "Réduire la distance totale (dernier mois vs précédent)",
-      status: distStatus,
-      progressPct: distProgress,
-      message: distMsg
-    }
+    compare('🌱','Réduire de 10 % le CO₂ des paniers','total_co2_g','kg CO₂e',1),
+    {icon:'🌍',name:'Une semaine 100 % locale',status:'indisponible',
+     message:'Le suivi ne fournit pas l’origine de chaque produit.'},
+    compare('🚲','Réduire de 10 % la distance cumulée','total_distance_km','km',100)
   ];
 }
-
 
 // 2) Helpers d'affichage
 function getChallengeStatusMeta(status) {
   switch (status) {
+    case "attente": return {label:"En attente",className:""};
+    case "indisponible": return {label:"Indisponible",className:""};
     case "reussi":
       return { label: "Réussi", className: "status-reussi" };
     case "non_atteint":
@@ -5057,6 +4817,7 @@ function createCo2ChallengeCard(challenge) {
       ${challenge.message || ""}
     </p>
   `;
+  if (!Number.isFinite(challenge.progressPct)) card.querySelector('.co2-challenge-progress').remove();
 
   return card;
 }
@@ -5074,7 +4835,7 @@ function renderCo2ChallengesList(challenges) {
   if (!challenges || !challenges.length) {
     $list.innerHTML = `
       <div class="co2-challenge-empty">
-        Aucun défi actif pour le moment. Active ton premier défi pour suivre ta progression.
+        Aucun défi personnel disponible.
       </div>
     `;
     return;
@@ -5101,65 +4862,34 @@ if (renderedCount === 0) {
 
 }
 
-// 4) Initialisation + protection du bouton contre les autres scripts
 function setupCo2ChallengesMvp() {
-  console.log("[Défis CO2][MVP] initialisation");
-
-  const $btnRefresh = document.getElementById("co2-challenges-refresh");
-  if ($btnRefresh) {
-    // On capte le clic AVANT les autres gestionnaires éventuels
-    $btnRefresh.addEventListener("click", (evt) => {
-      evt.preventDefault();
-      // On bloque la propagation pour éviter que d'autres scripts effacent la liste
-      evt.stopPropagation();
-      if (typeof evt.stopImmediatePropagation === "function") {
-        evt.stopImmediatePropagation();
-      }
-
-      console.log("[Défis CO2][MVP] clic sur refresh");
-      renderCo2ChallengesList(buildChallengesFromAgg(window.__honouaSuiviAgg, window.__honouaSuiviTrend));
-    }, true); // <-- capture = true : notre handler passe en premier
-  }
-
-  // Premier rendu
-  renderCo2ChallengesList(buildChallengesFromAgg(window.__honouaSuiviAgg, window.__honouaSuiviTrend));
-}
-
-// 5) On attend que tout soit chargé, puis on force quelques re-rendus
-// 5) On attend que tout soit chargé, puis on initialise (une seule fois)
-window.addEventListener("load", () => {
-  if (window.__honouaChallengesInitDone) return;
-  window.__honouaChallengesInitDone = true;
-
-  // Petit délai pour laisser les autres scripts stabiliser le DOM (nav, suivi, etc.)
-  setTimeout(() => {
-    if (typeof setupCo2ChallengesMvp !== "function") {
-      console.warn("[Défis CO2][MVP] setupCo2ChallengesMvp introuvable au load");
-      return;
+  const btn = document.getElementById('co2-challenges-refresh');
+  const list = document.getElementById('co2-challenges-list');
+  if (!btn || !list || btn.dataset.ready) return;
+  btn.dataset.ready='1';
+  let request=0;
+  async function refresh() {
+    const current=++request;
+    btn.disabled=true;
+    list.textContent='Lecture des paniers enregistrés…';
+    try {
+      const rows=await cartSync.read(200);
+      if (current===request) renderCo2ChallengesList(personalChallenges(rows));
+    } catch (e) {
+      const reason=e.code===401 ? 'Session indisponible. Accès au suivi suspendu.' :
+        'Lecture du suivi impossible. Réessayez la mise à jour.';
+      if (current===request) renderCo2ChallengesList(personalChallenges([],new Date(),reason));
+    } finally {
+      if (current===request) btn.disabled=false;
     }
+  }
+  btn.addEventListener('click',refresh);
+  window.addEventListener('cart-confirmed',refresh);
+  window.addEventListener('pageshow',e=>{ if(e.persisted) refresh(); });
+  refresh();
+}
+window.setupCo2ChallengesMvp=setupCo2ChallengesMvp;
 
-    setupCo2ChallengesMvp();
-
-    // Si un autre script touche à la liste après coup, on repasse derrière
-    setTimeout(() => {
-      console.log("[Défis CO2][MVP] re-render +1000ms");
-      renderCo2ChallengesList(
-        buildChallengesFromAgg(window.__honouaSuiviAgg, window.__honouaSuiviTrend)
-      );
-    }, 1000);
-
-    setTimeout(() => {
-      console.log("[Défis CO2][MVP] re-render +3000ms");
-      renderCo2ChallengesList(
-        buildChallengesFromAgg(window.__honouaSuiviAgg, window.__honouaSuiviTrend)
-      );
-    }, 3000);
-  }, 300);
-});
-
-
-// Expose pour la page Suivi CO₂ (appel depuis suivi-co2.html)
-window.setupCo2ChallengesMvp = setupCo2ChallengesMvp;
 
 
 // =========================

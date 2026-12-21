@@ -175,6 +175,12 @@
         </div>
       </div>
 
+      <h3>Serveur · 50 derniers paniers</h3>
+      <p role="status" id="sync-status"></p>
+      <div id="sync-list" aria-live="polite"></div>
+      <button type="button" id="sync-refresh">Actualiser</button>
+      <h3>Archives de ce navigateur</h3>
+      <p>Les détails locaux ne sont pas transmis. Un panier local peut aussi figurer sur le serveur.</p>
       <div id="co2-cart-history-list" class="co2-cart-history-list">
          <p class="co2-cart-history-empty">
     Chargement de votre historique...
@@ -186,17 +192,11 @@
 
     <!-- BLOC 4 – Défis CO₂ -->
     <section id="co2-challenges-section" class="co2-challenges-section card">
-    
-
-      <button id="co2-challenges-refresh" class="co2-challenges-refresh-btn" type="button">
-  🔄 Mettre à jour les défis personnels
-      </button>
       <h2 class="co2-challenges-title">🏆 Défis personnels</h2>
-
-      <div id="co2-challenges-list" class="co2-challenges-list">
-        <div class="co2-challenge-empty">
-          Aucun défi actif pour le moment. Active ton premier défi pour suivre ta progression.
-        </div>
+      <p class="subtitle">Comparaison des deux derniers mois terminés, uniquement sur vos paniers enregistrés sur le serveur. Les barres indiquent la part de l’objectif atteinte. Ces écarts ne mesurent pas des émissions évitées.</p>
+      <button id="co2-challenges-refresh" class="co2-challenges-refresh-btn" type="button">Mettre à jour mes défis</button>
+      <div id="co2-challenges-list" class="co2-challenges-list" aria-live="polite">
+        Lecture des paniers enregistrés…
       </div>
     </section>
 
@@ -214,12 +214,12 @@
 
       <h2 class="co2-challenges-title">🤝 Défis collectifs</h2>
       <p class="subtitle">
-        Défis en groupe (entre amis, entreprise, communauté). Cette partie arrive bientôt.
+        Les défis entre amis, en entreprise ou en communauté nécessitent une participation associée à un groupe.
       </p>
 
       <div id="co2-challenges-collective" class="co2-challenges-list">
         <div id="co2-challenges-collective-status" class="co2-challenge-empty">
-          🚧 En construction — Les défis collectifs seront disponibles dans une prochaine version.
+          Inscription et résultats collectifs indisponibles. Aucun classement actif.
         </div>
       </div>
     </section>
@@ -251,39 +251,14 @@
   </footer>
 
 
-  <script src="js/honoua-core.js" charset="utf-8"></script>
-  <script>
-  document.addEventListener('DOMContentLoaded', () => {
-    if (typeof setupCo2ChallengesMvp === 'function') {
-      console.log('[Défis] init suivi-co2');
-      setupCo2ChallengesMvp();
-    } else {
-      console.warn('[Défis] setupCo2ChallengesMvp introuvable (honoua-core.js non chargé ?)');
-    }
-  });
-</script>
+  <script src="js/cart-sync.js"></script>
+<script src="js/honoua-core.js" charset="utf-8"></script>
+
 
   <script src="js/suivi-co2.js" charset="utf-8"></script>
   <script src="js/nav.js" charset="utf-8"></script>
 
-<script>
-  document.addEventListener('DOMContentLoaded', () => {
-    if (!window.__honouaChallengesInitDone && typeof window.setupCo2ChallengesMvp === 'function') {
-      window.__honouaChallengesInitDone = true;
-      window.setupCo2ChallengesMvp();
-    }
-  });
-</script>
-<script>
-  document.addEventListener('DOMContentLoaded', () => {
-    const list = document.getElementById('co2-challenges-list');
-    if (!list) return;
 
-    if (typeof window.setupCo2ChallengesMvp === 'function') {
-      window.setupCo2ChallengesMvp();
-    }
-  });
-</script>
 
 </body>
 </html>

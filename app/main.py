@@ -6,7 +6,7 @@ from sqlalchemy import String, Float, BigInteger, create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker, Mapped, mapped_column, Session
 from fastapi import FastAPI, HTTPException, Depends, APIRouter, Query
 from fastapi import Response
-from fastapi.middleware.cors import CORSMiddleware
+from app.consumers_cors import ConsumerScopedCORS, configured_origin
 from sqlalchemy import select
 from pydantic import BaseModel
 from typing import List, Optional
@@ -99,11 +99,9 @@ else:
     ]
 
 app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    ConsumerScopedCORS,
+    legacy_origins=allowed_origins,
+    consumer_origins=configured_origin(os.getenv("HONOUA_CONSUMERS_ORIGIN", "")),
 )
 
 

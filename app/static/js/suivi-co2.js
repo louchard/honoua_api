@@ -258,25 +258,13 @@ function renderBudgetFromState(state) {
   $status.className = "suivi-budget-status status-" + state.statusLevel;
 }
 
-// Base API (évite les fetch relatifs sur app.honoua.com)
-    function getApiBase() {
-      return (window.HONOUA_API_BASE || "https://api.honoua.com").replace(/\/$/, "");
-    }
-
-    // Endpoint historique (centralisé)
-    function cartHistoryUrl(limit) {
-      return `${getApiBase()}/api/cart/history?limit=${encodeURIComponent(limit)}`;
-    }
 
 
 async function refreshBudget() {
   if (__SUIVI_CO2_HISTORY_DISABLED) return;
 
   try {
-    const res = await fetch(cartHistoryUrl(200), { headers: { Accept: "application/json" } });
-    if (!res.ok) throw new Error("Erreur HTTP: " + res.status);
-
-    const raw = await res.json();
+    const raw = await cartSync.read(200);
     const items = normalizeHistoryResponse(raw);
     const state = computeBudgetStateFromHistory(items);
     renderBudgetFromState(state);
@@ -432,10 +420,7 @@ async function refreshEvolution(type = "month") {
   if (__SUIVI_CO2_HISTORY_DISABLED) return;
 
   try {
-    const resp = await fetch(cartHistoryUrl(200), { headers: { Accept: "application/json" } });
-    if (!resp.ok) return;
-
-    const raw = await resp.json();
+    const raw = await cartSync.read(200);
     const items = normalizeHistoryResponse(raw);
 
     const series = buildEvolutionSeries(items, type);
@@ -499,176 +484,31 @@ if (btnDist) btnDist.addEventListener("click", () => {
 
   let historySortMode = "co2"; // "co2" | "distance"
   let lastHistoryRaw = [];     // cache pour re-render sans refetch
-  // L’endpoint /api/cart/history n’est pas encore disponible côté API.
-  // On désactive le suivi CO₂ côté front pour éviter les 404 et le spam console.
-  // À remettre à false quand l’API Railway sera prête.
-  let __SUIVI_CO2_HISTORY_DISABLED = true;
-
-
-async function loadCo2History(limit = 5) {
-  const $list = document.getElementById("co2-cart-history-list");
-  if (!$list) return;
-
-   // Si l’endpoint n’existe pas (404), on stoppe les refetch suivants.
-  if (__SUIVI_CO2_HISTORY_DISABLED) {
-    $list.innerHTML =
-      `<p class="co2-cart-history-empty">Historique indisponible pour le moment.</p>`;
-    return;
-  }
-
-  try {
-    const base = (window.HONOUA_API_BASE || "https://api.honoua.com");
-    const url = `${base}/api/cart/history?limit=${limit}`;
-
-    const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
-
-    if (!res.ok) {
-      if (res.status === 404) {
-        __SUIVI_CO2_HISTORY_DISABLED = true;
-        console.info("[Suivi CO2] /api/cart/history indisponible (404) -> historique désactivé côté front.");
-        $list.innerHTML =
-          `<p class="co2-cart-history-empty">Historique indisponible pour le moment.</p>`;
-        return;
+  const __SUIVI_CO2_HISTORY_DISABLED = false;
+  async function loadCo2History(limit = 50) {
+    const list = document.getElementById('sync-list');
+    if (!list) return;
+    list.textContent = 'Consultation du serveur…';
+    try {
+      lastHistoryRaw = await cartSync.read(limit);
+      list.textContent = lastHistoryRaw.length ? '' : 'Aucun panier enregistré sur le serveur.';
+      for (const row of lastHistoryRaw) {
+        const card = document.createElement('article');
+        card.className = 'co2-cart-history-item';
+        const date = new Date(row.created_at).toLocaleString('fr-FR');
+        const kg = (row.total_co2_g/1000).toLocaleString('fr-FR',{maximumFractionDigits:3});
+        card.textContent = date + ' · reçu n° ' + row.id + ' · ' + row.nb_articles +
+          ' article(s) · ' + kg + ' kg CO₂e · ' + row.total_distance_km.toLocaleString('fr-FR') + ' km';
+        list.append(card);
       }
-      console.warn("[Suivi CO2] Erreur HTTP /api/cart/history :", res.status);
-      $list.innerHTML =
-        `<p class="co2-cart-history-empty">Impossible de charger les données</p>`;
-      return;
+    } catch (e) {
+      list.textContent = 'Lecture impossible. ' + cartSync.errorText(e.code);
     }
-
-    const raw = await res.json();
-    const hist = normalizeHistoryResponse(raw);
-    lastHistoryRaw = Array.isArray(hist) ? hist.slice() : [];
-
-
-
-    $list.innerHTML = "";
-
-    if (!hist.length) {
-      $list.innerHTML =
-        `<p class="co2-cart-history-empty">Aucun panier enregistré.</p>`;
-      return;
-    }
-
-const sorted = (lastHistoryRaw || []).slice();
-
-sorted.sort((a, b) => {
-  if (historySortMode === "distance") {
-    return (Number(b.total_distance_km) || 0) - (Number(a.total_distance_km) || 0);
   }
-  // mode "co2"
-  return (Number(b.total_co2_g) || 0) - (Number(a.total_co2_g) || 0);
-});
+  addEventListener('cart-confirmed', () => loadCo2History());
+  document.getElementById('sync-refresh')?.addEventListener('click', () => loadCo2History());
 
-sorted.forEach((item) => {
-  // ... votre code existant (co2Kg, distance, card.innerHTML, appendChild)
-});
 
-  } catch (err) {
-    console.error("[Historique] Erreur :", err);
-    $list.innerHTML =
-      `<p class="co2-cart-history-empty">Impossible de charger les données</p>`;
-  }
-}
-
-// ============================================================================
-// BLOC 4 — DÉFIS CO₂ (MVP PERSO)
-// ============================================================================
-
-const PERSONAL_CHALLENGES = [
-  {
-    id: "reduce_10",
-    icon: "🏆",
-    name: "Réduire ton CO₂ de 10 %",
-    status: "en_cours",
-    progressPct: 63,
-    message: "Tu as réduit ton CO₂ de 7 %, objectif : 10 %.",
-  },
-  {
-    id: "local_week",
-    icon: "🌍",
-    name: "Une semaine 100 % locale",
-    status: "en_cours",
-    progressPct: 40,
-    message: "40 % de tes produits sont déjà locaux.",
-  },
-  {
-    id: "short_distance",
-    icon: "🚲",
-    name: "Limiter la distance moyenne",
-    status: "reussi",
-    progressPct: 100,
-    message: "Objectif atteint ce mois-ci !",
-  },
-];
-
-function getChallengeStatusMeta(status) {
-  switch (status) {
-    case "reussi":
-      return { label: "Réussi", className: "status-reussi" };
-    case "non_atteint":
-      return { label: "Non atteint", className: "status-non-atteint" };
-    default:
-      return { label: "En cours", className: "status-en-cours" };
-  }
-}
-
-function createChallengeCard(ch) {
-  const card = document.createElement("div");
-  card.className = "co2-challenge-card";
-  const meta = getChallengeStatusMeta(ch.status);
-
-  card.innerHTML = `
-    <div class="co2-challenge-header">
-      <span class="co2-challenge-icon">${ch.icon}</span>
-      <span class="co2-challenge-name">${ch.name}</span>
-    </div>
-
-    <div class="co2-challenge-status ${meta.className}">
-      ${meta.label}
-    </div>
-
-    <div class="co2-challenge-progress">
-      <div class="co2-challenge-progress-bar">
-        <div class="co2-challenge-progress-fill" style="width:${ch.progressPct}%"></div>
-      </div>
-      <span class="co2-challenge-progress-label">${ch.progressPct}%</span>
-    </div>
-
-    <p class="co2-challenge-message">${ch.message}</p>
-  `;
-
-  return card;
-}
-
-function renderChallenges(list) {
-  const $list = document.getElementById("co2-challenges-list");
-  if (!$list) return;
-
-  $list.innerHTML = "";
-  list.forEach((ch) => $list.appendChild(createChallengeCard(ch)));
-}
-
-function setupChallenges() {
-  const $btn = document.getElementById("co2-challenges-refresh");
-
-  if ($btn) {
-    $btn.addEventListener(
-      "click",
-      (evt) => {
-        evt.preventDefault();
-        evt.stopPropagation();
-        evt.stopImmediatePropagation?.();
-
-        renderChallenges(PERSONAL_CHALLENGES);
-      },
-      true
-    );
-  }
-
-  // Premier affichage
-  renderChallenges(PERSONAL_CHALLENGES);
-}
 
 // ============================================================================
 // INITIALISATION GLOBALE
@@ -685,7 +525,7 @@ document.addEventListener("DOMContentLoaded", () => {
   refreshEvolution("month");
   setupHistorySort();
   loadCo2History();
-  setupChallenges();
+  window.setupCo2ChallengesMvp();
 
 });
 
@@ -1278,7 +1118,7 @@ if (detailEl) {
 
       const itemsHtml = hasItems ? items.slice(0, 30).map((it) => {
       const name = escapeHtml(it.product_name || it.name || "Produit");
-      const qty = (it.qty ?? it.quantity ?? 1);
+      const qty = Number(it.qty ?? it.quantity ?? 1);
       return `<li>${name} <span class="co2-muted">×${qty}</span></li>`;
       }).join("") : "";
 

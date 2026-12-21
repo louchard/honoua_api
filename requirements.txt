@@ -1,6 +1,7 @@
 ﻿fastapi>=0.115
 
 SQLAlchemy>=2.0
+greenlet>=3.0
 psycopg2-binary>=2.9,<3
 alembic>=1.12
 
