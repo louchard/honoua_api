@@ -83,24 +83,11 @@ logging.basicConfig(
 )
 
 
-# ====== CORS (Front Render / Local) ======
-# Origines autorisées via variable d'env (recommandé en prod) :
-# HONOUA_ALLOWED_ORIGINS="https://honoua-front.onrender.com,https://honoua.com"
-raw_origins = os.getenv("HONOUA_ALLOWED_ORIGINS", "").strip()
-
-allowed_origins = []
-if raw_origins:
-    allowed_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
-else:
-    # Fallback minimal (local + site)
-    allowed_origins = [
-        "http://localhost:5500",
-        "http://127.0.0.1:5500",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "https://honoua.com",
-        "https://www.honoua.com",
-    ]
+# ====== CORS (Tracking MVP isolé) ======
+# La branche tracking-mvp-004-backend est servie uniquement au Frontend
+# tracking-mvp-004. Aucun fallback local, site ou wildcard n'est autorisé.
+TRACKING_FRONTEND_ORIGIN = "https://honoua-tracking-mvp-004.onrender.com"
+allowed_origins = [TRACKING_FRONTEND_ORIGIN]
 
 app.add_middleware(
     ConsumerScopedCORS,
