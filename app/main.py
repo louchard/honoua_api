@@ -85,9 +85,9 @@ logging.basicConfig(
 
 # ====== CORS (Tracking MVP isolé) ======
 # La branche tracking-mvp-004-backend est servie uniquement au Frontend
-# tracking-mvp-004. Aucun fallback local, site ou wildcard n'est autorisé.
-TRACKING_FRONTEND_ORIGIN = "https://honoua-tracking-mvp-004.onrender.com"
-allowed_origins = [TRACKING_FRONTEND_ORIGIN]
+# tracking-mvp-004. Le middleware dédié /tracking porte l'unique
+# origine autorisée ; les autres routes n'ont aucun fallback CORS.
+allowed_origins = []
 
 app.add_middleware(
     ConsumerScopedCORS,
