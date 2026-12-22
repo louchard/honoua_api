@@ -62,7 +62,7 @@ def test_direct_producer_store_qr_receive_is_idempotent(client):
             "product_id": product["id"],
             "family_id": family["id"],
             "count": 2,
-            "idempotency_key": "qr-001",
+            "idempotency_key": "qr-001-key",
         },
     ).json()
     shipment = c.post(
