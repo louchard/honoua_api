@@ -1,7 +1,7 @@
 """CORS strict for the anonymous consumer history only."""
 from starlette.middleware.cors import CORSMiddleware
 
-CONSUMER_ORIGIN = "https://honoua-front.onrender.com"
+CONSUMER_ORIGIN = "https://honoua-tracking-mvp-004.onrender.com"
 CONSUMER_PATHS = {
     "/api/cart/history",
     "/api/anonymous-sessions",
