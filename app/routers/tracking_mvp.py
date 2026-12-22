@@ -338,7 +338,7 @@ def receive_qr(
                 TrackingShipmentQR.received_at.is_not(None),
             )
         ).all()
-    ) + 1
+    )
     shipment.status = "réceptionné" if received_count >= shipment.expected_count else "réception_partielle"
     event = append_event(
         db, event_type="RECEIPT_ADDED", aggregate_type="shipment", aggregate_id=shipment.id,
