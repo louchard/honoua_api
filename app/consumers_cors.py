@@ -2,6 +2,7 @@
 from starlette.middleware.cors import CORSMiddleware
 
 CONSUMER_ORIGIN = "https://honoua-front.onrender.com"
+CUSTOM_CONSUMER_ORIGIN = "https://app.honoua.com"
 CONSUMER_PATHS = {
     "/api/cart/history",
     "/api/anonymous-sessions",
@@ -10,7 +11,10 @@ CONSUMER_PATHS = {
 
 
 def configured_origin(value: str) -> list[str]:
-    return [CONSUMER_ORIGIN] if value.strip() == CONSUMER_ORIGIN else []
+    # Keep the existing opt-in switch and its exact-match behavior.
+    if value.strip() != CONSUMER_ORIGIN:
+        return []
+    return [CONSUMER_ORIGIN, CUSTOM_CONSUMER_ORIGIN]
 
 
 class ConsumerScopedCORS:
@@ -36,8 +40,7 @@ class ConsumerScopedCORS:
         elif (scope["type"] == "http" and path.startswith("/api/v1/co2/product/")
               and "/" not in path.removeprefix("/api/v1/co2/product/")
               and (b"origin", CONSUMER_ORIGIN.encode()) in scope["headers"]):
-            # Allow the exact consumer frontend to read product CO2, while
-            # leaving all previously configured origins/other routes intact.
+            # Keep product routing unchanged; legacy behavior is preserved.
             await self.product(scope, receive, send)
         else:
             await self.legacy(scope, receive, send)
