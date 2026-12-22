@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: honoua-tracking-mvp-api
+    runtime: python
+    region: frankfurt
+    plan: free
+    branch: tracking-mvp-004-backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeployTrigger: off
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: honoua-tracking-mvp-postgres
+          property: connectionString
+      - key: HONOUA_ALLOWED_ORIGINS
+        value: https://honoua-tracking-mvp-api.onrender.com
+
+databases:
+  - name: honoua-tracking-mvp-postgres
+    plan: free
+    region: frankfurt
