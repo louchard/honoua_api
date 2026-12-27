@@ -85,7 +85,12 @@ def current_account(
         select(TrackingSession).where(TrackingSession.token_hash == hash_token(token))
     )
     now = utc_now()
-    if session is None or session.revoked_at is not None or session.expires_at <= now:
+    if session is None or session.revoked_at is not None:
+        raise HTTPException(status_code=401, detail="Session invalide ou expirée")
+    expires_at = session.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=now.tzinfo)
+    if expires_at <= now:
         raise HTTPException(status_code=401, detail="Session invalide ou expirée")
     account = db.get(TrackingAccount, session.account_id)
     if account is None or not account.active:
