@@ -36,6 +36,10 @@ try:
     from app.routers import tracking_mvp
 except ImportError:
     tracking_mvp = None
+try:
+    from app.routers import tracking_accounts
+except ImportError:
+    tracking_accounts = None
 
 
 try:
@@ -129,6 +133,8 @@ if cart_history is not None:
     app.include_router(cart_history.router)
 if tracking_mvp is not None:
     app.include_router(tracking_mvp.router)
+if tracking_accounts is not None:
+    app.include_router(tracking_accounts.router)
 
 
 
