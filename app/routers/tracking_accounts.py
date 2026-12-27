@@ -1,8 +1,4 @@
-"""Phase 1 Tracking accounts, sessions and server-side permissions.
-
-Provisioning and session issuance are deliberately test-only: they require
-TRACKING_PHASE1_PROVISIONING_KEY and are not an identity-provider integration.
-"""
+"""Tracking isolated account sessions."""
 from __future__ import annotations
 
 import hashlib
@@ -36,16 +32,16 @@ Roles = Literal[
 ]
 
 ROLE_ACTIONS: dict[str, set[str]] = {
-    "producer": {"harvest.create", "qr.create", "shipment.create", "tracking.read"},
+    "producer": {"family.create", "product.create", "lot.create", "harvest.create", "qr.create", "shipment.create", "tracking.read"},
     "transformer": {
         "shipment.receive",
         "stock.read",
-        "transformation.receive",
+        "ingredient.create", "transformation.receive",
         "transformation.create",
         "qr.create_after_reconditioning",
         "tracking.read",
     },
-    "wholesaler": {"shipment.receive", "stock.read", "tracking.read"},
+    "wholesaler": {"shipment.create", "palette.client", "shipment.receive", "stock.read", "tracking.read"},
     "store": {"shipment.receive", "stock.read", "tracking.read"},
     "restaurateur": {"shipment.receive", "stock.read", "tracking.read"},
     "director_jn": {"tracking.read"},
@@ -62,12 +58,6 @@ def get_accounts_db():
         yield db
     finally:
         db.close()
-
-
-def require_provisioning_key(x_phase1_provisioning_key: str | None) -> None:
-    expected = os.getenv("TRACKING_PHASE1_PROVISIONING_KEY", "").strip()
-    if not expected or x_phase1_provisioning_key != expected:
-        raise HTTPException(status_code=403, detail="Provisioning phase 1 non autorisé")
 
 
 def hash_token(token: str) -> str:
@@ -98,130 +88,113 @@ def current_account(
     return account
 
 
-class OrganizationCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
-    organization_type: str = Field(min_length=1, max_length=40)
+
+from fastapi import Request, Response
+from pydantic import SecretStr
+from sqlalchemy import String, ForeignKey
+from sqlalchemy.orm import Mapped, mapped_column
+from app.db.base_class import Base
+from app.models.tracking_mvp import TrackingPartner
 
 
-class AccountCreate(BaseModel):
-    organization_id: str
-    display_name: str = Field(min_length=1, max_length=200)
-    email: str | None = Field(default=None, max_length=320)
-    role: Roles
-    store_id: str | None = Field(default=None, max_length=100)
+class Credential(Base):
+    __tablename__ = "tracking_008_credentials"
+    account_id: Mapped[str] = mapped_column(ForeignKey(TrackingAccount.id), primary_key=True)
+    digest: Mapped[str] = mapped_column(String(200))
 
 
-class SessionCreate(BaseModel):
-    account_id: str
-    ttl_minutes: int = Field(default=60, ge=5, le=1440)
+def derive(password, salt):
+    return hashlib.scrypt(password.encode(), salt=salt, n=32768, r=8, p=3,
+                          maxmem=67108864, dklen=32)
 
 
-class PermissionCheck(BaseModel):
-    action: str = Field(min_length=3, max_length=100)
-    store_id: str | None = Field(default=None, max_length=100)
-    reconditioned: bool = False
-
-
-@router.post("/organizations", status_code=status.HTTP_201_CREATED)
-def create_organization(
-    payload: OrganizationCreate,
-    x_phase1_provisioning_key: str | None = Header(default=None, alias="X-Phase1-Provisioning-Key"),
-    db: Session = Depends(get_accounts_db),
-):
-    require_provisioning_key(x_phase1_provisioning_key)
-    organization = TrackingOrganization(
-        id=str(uuid.uuid4()),
-        name=payload.name,
-        organization_type=payload.organization_type,
-    )
-    db.add(organization)
-    db.commit()
-    return {
-        "id": organization.id,
-        "name": organization.name,
-        "organization_type": organization.organization_type,
-    }
-
-
-@router.post("/accounts", status_code=status.HTTP_201_CREATED)
-def create_account(
-    payload: AccountCreate,
-    x_phase1_provisioning_key: str | None = Header(default=None, alias="X-Phase1-Provisioning-Key"),
-    db: Session = Depends(get_accounts_db),
-):
-    require_provisioning_key(x_phase1_provisioning_key)
-    organization = db.get(TrackingOrganization, payload.organization_id)
-    if organization is None:
-        raise HTTPException(status_code=404, detail="Organisation inconnue")
-    if payload.role == "store" and not payload.store_id:
-        raise HTTPException(status_code=422, detail="store_id requis pour un magasin")
-    account = TrackingAccount(
-        id=str(uuid.uuid4()),
-        organization_id=payload.organization_id,
-        display_name=payload.display_name,
-        email=payload.email,
-        role=payload.role,
-        store_id=payload.store_id,
-    )
+def provision(db, role, name, store=None):
+    if role not in ROLE_ACTIONS:
+        raise ValueError(role)
+    aid = str(uuid.uuid4())
+    org = str(uuid.uuid4())
+    site = aid if role == "store" else None
+    if role == "director_jn":
+        if not store or store.role != "store":
+            raise ValueError("Magasin requis")
+        org, site = store.organization_id, store.store_id
+    else:
+        db.add(TrackingOrganization(id=org, name=name, organization_type=role))
+        db.add(TrackingPartner(id=aid, name=name, role=role, store_id=site))
+    account = TrackingAccount(id=aid, organization_id=org, role=role,
+                              display_name=name, store_id=site)
     db.add(account)
-    db.commit()
-    return {
-        "id": account.id,
-        "organization_id": account.organization_id,
-        "display_name": account.display_name,
-        "role": account.role,
-        "store_id": account.store_id,
-    }
+    db.flush()
+    password = secrets.token_urlsafe(24)
+    salt = os.urandom(16)
+    db.add(Credential(account_id=aid, digest=(salt+derive(password,salt)).hex()))
+    db.flush()
+    return account, password
 
 
-@router.post("/sessions", status_code=status.HTTP_201_CREATED)
-def create_session(
-    payload: SessionCreate,
-    x_phase1_provisioning_key: str | None = Header(default=None, alias="X-Phase1-Provisioning-Key"),
-    db: Session = Depends(get_accounts_db),
-):
-    require_provisioning_key(x_phase1_provisioning_key)
+class Login(BaseModel, extra="forbid"):
+    account_id: str = Field(max_length=36)
+    password: SecretStr = Field(max_length=128)
+
+
+@router.post("/sessions", status_code=201)
+def login(payload: Login, response: Response, db: Session = Depends(get_accounts_db)):
+    cred = db.get(Credential, payload.account_id)
+    raw = bytes.fromhex(cred.digest) if cred else os.urandom(48)
+    valid = secrets.compare_digest(raw[16:], derive(payload.password.get_secret_value(), raw[:16]))
     account = db.get(TrackingAccount, payload.account_id)
-    if account is None or not account.active:
-        raise HTTPException(status_code=404, detail="Compte inconnu ou inactif")
-    raw_token = secrets.token_urlsafe(32)
-    session = TrackingSession(
-        id=str(uuid.uuid4()),
-        account_id=account.id,
-        token_hash=hash_token(raw_token),
-        expires_at=utc_now() + timedelta(minutes=payload.ttl_minutes),
-    )
-    db.add(session)
+    if not valid or not cred or not account or not account.active:
+        raise HTTPException(401, "Connexion refusée")
+    token = secrets.token_urlsafe(32)
+    db.add(TrackingSession(id=str(uuid.uuid4()), token_hash=hash_token(token),
+                            account_id=account.id, expires_at=utc_now()+timedelta(hours=1)))
     db.commit()
-    return {"session_id": session.id, "account_id": account.id, "token": raw_token}
+    response.headers["Cache-Control"] = "no-store"
+    return {"token": token, "expires_in": 3600}
+
+
+def identity(request: Request, db: Session = Depends(get_accounts_db)):
+    a = current_account(request.headers.get("authorization"), db)
+    org = db.get(TrackingOrganization, a.organization_id)
+    if not org or a.role not in ROLE_ACTIONS or "x-partner-id" in request.headers:
+        raise HTTPException(403)
+    if a.role == "director_jn":
+        site = db.get(TrackingAccount, a.store_id) if a.store_id else None
+        if not site or site.role != "store" or site.organization_id != org.id:
+            raise HTTPException(403)
+    elif a.role != org.organization_type or (a.role=="store" and a.store_id != a.id):
+        raise HTTPException(403)
+    return a
+
+
+def permit(action):
+    def resolve(a=Depends(identity)):
+        if action not in ROLE_ACTIONS[a.role]:
+            raise HTTPException(403)
+        return a.store_id if a.role == "director_jn" else a.id
+    return resolve
 
 
 @router.get("/me")
-def get_me(
-    authorization: str | None = Header(default=None),
-    db: Session = Depends(get_accounts_db),
-):
-    account = current_account(authorization, db)
-    return {
-        "id": account.id,
-        "organization_id": account.organization_id,
-        "display_name": account.display_name,
-        "role": account.role,
-        "store_id": account.store_id,
-    }
+def me(a=Depends(identity)):
+    return {"id": a.id, "role": a.role, "display_name": a.display_name,
+            "permissions": sorted(ROLE_ACTIONS[a.role])}
+
+
+@router.delete("/sessions/current", status_code=204)
+def logout(request: Request, a=Depends(identity), db: Session=Depends(get_accounts_db)):
+    db.scalar(select(TrackingSession).where(TrackingSession.token_hash ==
+              hash_token(request.headers["authorization"][7:].strip()))).revoked_at = utc_now()
+    db.commit()
+    return Response(status_code=204)
+
+
+class Check(BaseModel, extra="forbid"):
+    action: str
 
 
 @router.post("/permissions/check")
-def check_permission(
-    payload: PermissionCheck,
-    authorization: str | None = Header(default=None),
-    db: Session = Depends(get_accounts_db),
-):
-    account = current_account(authorization, db)
-    if payload.store_id is not None and account.store_id not in (None, payload.store_id):
-        raise HTTPException(status_code=403, detail="Isolation store_id refusée")
-    if payload.action == "qr.create_after_reconditioning" and not payload.reconditioned:
-        raise HTTPException(status_code=403, detail="Nouveau QR requis seulement après reconditionnement")
-    if payload.action not in ROLE_ACTIONS.get(account.role, set()):
-        raise HTTPException(status_code=403, detail="Action interdite pour ce rôle")
-    return {"allowed": True, "role": account.role, "action": payload.action}
+def check(payload: Check, a=Depends(identity)):
+    if payload.action not in ROLE_ACTIONS[a.role]:
+        raise HTTPException(403)
+    return {"allowed": True, "scope": "role_only"}

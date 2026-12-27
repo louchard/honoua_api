@@ -2,6 +2,35 @@
 from __future__ import annotations
 
 import json
+import hashlib
+from app.routers.tracking_accounts import permit, TrackingAccount
+
+
+def replay(db, actor, payload, target=None):
+    from sqlalchemy import text
+    key = hashlib.sha256(json.dumps([actor, payload.idempotency_key]).encode()).hexdigest()
+    data = [type(payload).__name__, target, payload.model_dump()]
+    signature = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": int(key[:15], 16)})
+    payload.idempotency_key = key + "." + signature
+    event = db.scalar(select(TrackingEvent).where(
+        TrackingEvent.actor_partner_id == actor,
+        TrackingEvent.idempotency_key.startswith(key + ".")))
+    if event and event.idempotency_key != payload.idempotency_key:
+        raise HTTPException(409, "Clé déjà utilisée")
+    return event
+
+
+def owned(db, actor, product_id, family_id=None):
+    if product_id:
+        product = db.get(TrackingProduct, product_id)
+        if not product or (family_id and product.family_id != family_id):
+            raise HTTPException(403)
+        family_id = product.family_id
+    family = db.get(TrackingFamily, family_id) if family_id else None
+    if not family or family.partner_id != actor:
+        raise HTTPException(403)
+
 import uuid
 from datetime import datetime, timezone
 from typing import Literal, Optional
@@ -77,26 +106,26 @@ def append_event(
     return event
 
 
-class PartnerCreate(BaseModel):
+class PartnerCreate(BaseModel, extra="forbid"):
     name: str = Field(min_length=1, max_length=200)
     role: Literal["producer", "store"]
     store_id: Optional[str] = Field(default=None, max_length=100)
 
 
-class FamilyCreate(BaseModel):
+class FamilyCreate(BaseModel, extra="forbid"):
     name: str = Field(min_length=1, max_length=200)
     category: Optional[str] = None
     season: Optional[str] = None
     idempotency_key: str = Field(min_length=8, max_length=180)
 
 
-class ProductCreate(BaseModel):
+class ProductCreate(BaseModel, extra="forbid"):
     name: str = Field(min_length=1, max_length=200)
     sku: Optional[str] = None
     idempotency_key: str = Field(min_length=8, max_length=180)
 
 
-class QRCreate(BaseModel):
+class QRCreate(BaseModel, extra="forbid"):
     qr_type: Literal["family", "palette", "cagette"]
     product_id: Optional[str] = None
     family_id: Optional[str] = None
@@ -105,19 +134,19 @@ class QRCreate(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=180)
 
 
-class ShipmentCreate(BaseModel):
-    store_id: str
+class ShipmentCreate(BaseModel, extra="forbid"):
+    destination_id: str
     product_id: str
     qr_codes: list[str] = Field(min_length=1, max_length=500)
     idempotency_key: str = Field(min_length=8, max_length=180)
 
 
-class ReceiveRequest(BaseModel):
+class ReceiveRequest(BaseModel, extra="forbid"):
     qr_code: str = Field(min_length=1, max_length=180)
     idempotency_key: str = Field(min_length=8, max_length=180)
 
 
-class ReceiveResponse(BaseModel):
+class ReceiveResponse(BaseModel, extra="forbid"):
     status: Literal["Ajouté", "Déjà présent", "Erreur"]
     shipment_id: Optional[str] = None
     qr_code: str
@@ -138,32 +167,17 @@ def _event_response(event: TrackingEvent) -> ReceiveResponse:
     )
 
 
-@router.post("/partners", status_code=status.HTTP_201_CREATED)
-def create_partner(payload: PartnerCreate, db: Session = Depends(get_tracking_db)):
-    if payload.role == "store" and not payload.store_id:
-        raise HTTPException(status_code=422, detail="store_id requis pour un magasin")
-    partner = TrackingPartner(
-        id=str(uuid.uuid4()),
-        name=payload.name,
-        role=payload.role,
-        store_id=payload.store_id,
-    )
-    db.add(partner)
-    db.commit()
-    return {"id": partner.id, "name": partner.name, "role": partner.role, "store_id": partner.store_id}
-
-
 @router.post("/partners/{partner_id}/families", status_code=status.HTTP_201_CREATED)
 def create_family(
     partner_id: str,
     payload: FamilyCreate,
-    x_partner_id: str = Header(..., alias="X-Partner-Id"),
+    x_partner_id: str = Depends(permit("family.create")),
     db: Session = Depends(get_tracking_db),
 ):
     if x_partner_id != partner_id:
         raise HTTPException(status_code=403, detail="Identité partenaire incohérente")
     require_partner(partner_id, db, "producer")
-    previous = db.scalar(select(TrackingEvent).where(TrackingEvent.idempotency_key == payload.idempotency_key))
+    previous = replay(db, x_partner_id, payload)
     if previous is not None:
         return {"id": previous.aggregate_id, "status": "Déjà présent", "event_id": previous.id}
     family = TrackingFamily(
@@ -184,7 +198,7 @@ def create_family(
 def create_product(
     family_id: str,
     payload: ProductCreate,
-    x_partner_id: str = Header(..., alias="X-Partner-Id"),
+    x_partner_id: str = Depends(permit("product.create")),
     db: Session = Depends(get_tracking_db),
 ):
     family = db.get(TrackingFamily, family_id)
@@ -193,7 +207,7 @@ def create_product(
     if x_partner_id != family.partner_id:
         raise HTTPException(status_code=403, detail="Famille non habilitée")
     require_partner(x_partner_id, db, "producer")
-    previous = db.scalar(select(TrackingEvent).where(TrackingEvent.idempotency_key == payload.idempotency_key))
+    previous = replay(db, x_partner_id, payload, family_id)
     if previous is not None:
         return {"id": previous.aggregate_id, "status": "Déjà présent", "event_id": previous.id}
     product = TrackingProduct(
@@ -213,17 +227,18 @@ def create_product(
 def create_qr_units(
     partner_id: str,
     payload: QRCreate,
-    x_partner_id: str = Header(..., alias="X-Partner-Id"),
+    x_partner_id: str = Depends(permit("qr.create")),
     db: Session = Depends(get_tracking_db),
 ):
     if x_partner_id != partner_id:
         raise HTTPException(status_code=403, detail="Identité partenaire incohérente")
     require_partner(partner_id, db, "producer")
+    owned(db, partner_id, payload.product_id, payload.family_id)
     if payload.product_id is not None and db.get(TrackingProduct, payload.product_id) is None:
         raise HTTPException(status_code=404, detail="Produit inconnu")
     if payload.family_id is not None and db.get(TrackingFamily, payload.family_id) is None:
         raise HTTPException(status_code=404, detail="Famille inconnue")
-    previous = db.scalar(select(TrackingEvent).where(TrackingEvent.idempotency_key == payload.idempotency_key))
+    previous = replay(db, x_partner_id, payload)
     if previous is not None:
         return {"codes": json.loads(previous.payload_json)["codes"], "status": "Déjà présent", "event_id": previous.id}
     codes = []
@@ -251,17 +266,21 @@ def create_qr_units(
 def create_shipment(
     partner_id: str,
     payload: ShipmentCreate,
-    x_partner_id: str = Header(..., alias="X-Partner-Id"),
+    x_partner_id: str = Depends(permit("shipment.create")),
     db: Session = Depends(get_tracking_db),
 ):
     if x_partner_id != partner_id:
         raise HTTPException(status_code=403, detail="Identité partenaire incohérente")
     require_partner(partner_id, db, "producer")
-    store = require_partner(payload.store_id, db, "store")
+    owned(db, partner_id, payload.product_id)
+    recipient = db.get(TrackingAccount, payload.destination_id)
+    if not recipient or not recipient.active or recipient.role not in ("store","restaurateur","transformer","wholesaler"):
+        raise HTTPException(403)
+    store = require_partner(recipient.id, db, recipient.role)
     product = db.get(TrackingProduct, payload.product_id)
     if product is None:
         raise HTTPException(status_code=404, detail="Produit inconnu")
-    previous = db.scalar(select(TrackingEvent).where(TrackingEvent.idempotency_key == payload.idempotency_key))
+    previous = replay(db, x_partner_id, payload)
     if previous is not None:
         return {"id": previous.aggregate_id, "status": "Déjà présent", "expected_count": len(payload.qr_codes), "event_id": previous.id}
     codes = list(dict.fromkeys(payload.qr_codes))
@@ -270,6 +289,8 @@ def create_shipment(
     units = [db.scalar(select(TrackingQRUnit).where(TrackingQRUnit.code == code)) for code in codes]
     if any(unit is None for unit in units):
         raise HTTPException(status_code=422, detail="QR inconnu")
+    if any(unit.created_by != partner_id or (unit.family_id and unit.family_id != product.family_id) for unit in units):
+        raise HTTPException(403)
     if any(unit.product_id not in (None, payload.product_id) for unit in units):
         raise HTTPException(status_code=422, detail="QR rattaché à un autre produit")
     shipment = TrackingShipment(
@@ -292,13 +313,13 @@ def create_shipment(
 def receive_qr(
     store_id: str,
     payload: ReceiveRequest,
-    x_partner_id: str = Header(..., alias="X-Partner-Id"),
+    x_partner_id: str = Depends(permit("shipment.receive")),
     db: Session = Depends(get_tracking_db),
 ):
     if x_partner_id != store_id:
         raise HTTPException(status_code=403, detail="Identité magasin incohérente")
-    require_partner(store_id, db, "store")
-    previous = db.scalar(select(TrackingEvent).where(TrackingEvent.idempotency_key == payload.idempotency_key))
+    require_partner(store_id, db)
+    previous = replay(db, x_partner_id, payload)
     if previous is not None:
         return _event_response(previous)
     unit = db.scalar(select(TrackingQRUnit).where(TrackingQRUnit.code == payload.qr_code))
@@ -352,7 +373,7 @@ def receive_qr(
 @router.get("/shipments/{shipment_id}/events")
 def shipment_events(
     shipment_id: str,
-    x_partner_id: str = Header(..., alias="X-Partner-Id"),
+    x_partner_id: str = Depends(permit("tracking.read")),
     db: Session = Depends(get_tracking_db),
 ):
     shipment = db.get(TrackingShipment, shipment_id)
@@ -381,12 +402,12 @@ def shipment_events(
 @router.get("/stores/{store_id}/stock")
 def store_stock(
     store_id: str,
-    x_partner_id: str = Header(..., alias="X-Partner-Id"),
+    x_partner_id: str = Depends(permit("stock.read")),
     db: Session = Depends(get_tracking_db),
 ):
     if x_partner_id != store_id:
         raise HTTPException(status_code=403, detail="Identité magasin incohérente")
-    require_partner(store_id, db, "store")
+    require_partner(store_id, db)
     items = db.scalars(
         select(TrackingStockItem).where(TrackingStockItem.store_id == store_id).order_by(TrackingStockItem.received_at)
     ).all()

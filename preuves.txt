@@ -1,0 +1,8 @@
+waiting for server to start.... done
+server started
+16.2
+PASS 8 comptes, connexions et sessions
+PASS parcours et refus inter-organisations, historique et stock
+PASS permissions, invalidité, révocation, expiration
+waiting for server to shut down.... done
+server stopped
