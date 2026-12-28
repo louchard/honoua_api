@@ -138,23 +138,30 @@ class Login(BaseModel, extra="forbid"):
 
 
 @router.post("/sessions", status_code=201)
-def login(payload: Login, response: Response, db: Session = Depends(get_accounts_db)):
+def login(payload: Login, request: Request, response: Response, db: Session = Depends(get_accounts_db)):
     cred = db.get(Credential, payload.account_id)
     raw = bytes.fromhex(cred.digest) if cred else os.urandom(48)
     valid = secrets.compare_digest(raw[16:], derive(payload.password.get_secret_value(), raw[:16]))
     account = db.get(TrackingAccount, payload.account_id)
     if not valid or not cred or not account or not account.active:
         raise HTTPException(401, "Connexion refusée")
+    role = validated_account(account, request, db).role
     token = secrets.token_urlsafe(32)
     db.add(TrackingSession(id=str(uuid.uuid4()), token_hash=hash_token(token),
                             account_id=account.id, expires_at=utc_now()+timedelta(hours=1)))
     db.commit()
     response.headers["Cache-Control"] = "no-store"
-    return {"token": token, "expires_in": 3600}
+    return {"token": token, "expires_in": 3600, "role": role}
 
 
 def identity(request: Request, db: Session = Depends(get_accounts_db)):
     a = current_account(request.headers.get("authorization"), db)
+    return validated_account(a, request, db)
+
+
+def validated_account(a: TrackingAccount, request: Request, db: Session):
+    if any(h in request.headers for h in ("x-role", "x-honoua-role", "x-user-role", "role")) or "role" in request.query_params:
+        raise HTTPException(403)
     org = db.get(TrackingOrganization, a.organization_id)
     if not org or a.role not in ROLE_ACTIONS or "x-partner-id" in request.headers:
         raise HTTPException(403)
@@ -176,7 +183,8 @@ def permit(action):
 
 
 @router.get("/me")
-def me(a=Depends(identity)):
+def me(response: Response, a=Depends(identity)):
+    response.headers["Cache-Control"] = "no-store"
     return {"id": a.id, "role": a.role, "display_name": a.display_name,
             "permissions": sorted(ROLE_ACTIONS[a.role])}
 
