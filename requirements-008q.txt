@@ -1,0 +1,6 @@
+fastapi==0.141.1
+httpx==0.28.1
+pgserver==0.1.4
+psycopg2-binary==2.9.13
+pydantic==2.13.4
+SQLAlchemy==2.1.10
