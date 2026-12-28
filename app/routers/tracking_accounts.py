@@ -206,3 +206,36 @@ def check(payload: Check, a=Depends(identity)):
     if payload.action not in ROLE_ACTIONS[a.role]:
         raise HTTPException(403)
     return {"allowed": True, "scope": "role_only"}
+
+
+class StoreDestination(BaseModel):
+    id: str
+    display_name: str
+    role: Literal["store"]
+
+
+@router.get("/destinations", response_model=list[StoreDestination])
+def destinations(
+    response: Response,
+    actor: TrackingAccount = Depends(identity),
+    db: Session = Depends(get_accounts_db),
+):
+    if actor.role != "producer":
+        raise HTTPException(403)
+    response.headers["Cache-Control"] = "no-store"
+    account = TrackingAccount
+    statement = (
+        select(account.id, account.display_name, account.role)
+        .join(TrackingOrganization, TrackingOrganization.id == account.organization_id)
+        .join(TrackingPartner, TrackingPartner.id == account.id)
+        .where(
+            account.active.is_(True),
+            account.role == "store",
+            account.store_id == account.id,
+            TrackingOrganization.organization_type == "store",
+            TrackingPartner.role == "store",
+            TrackingPartner.store_id == account.store_id,
+        )
+        .order_by(account.display_name, account.id)
+    )
+    return db.execute(statement).mappings().all()

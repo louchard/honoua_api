@@ -128,7 +128,42 @@ post(base+"/families",409,name="Autre")
 prod=post("/families/"+f+"/products",name="Pommes")["id"]
 post("/partners/"+ids["restaurateur"]+"/qr-units",403,"restaurateur",qr_type="cagette",product_id=prod)
 qr=post(base+"/qr-units",qr_type="cagette",product_id=prod)["codes"]
-shipment=post(base+"/shipments",product_id=prod,destination_id=ids[s],qr_codes=qr)["id"]
+dest="/phase1/destinations"
+call(None,"GET",dest,401)
+assert client.get("/tracking"+dest,headers={"Authorization":"Bearer invalid"}).status_code==401
+for r in g.ROLES:
+    if r != p:
+        call(r,"GET",dest,403)
+assert client.get("/tracking"+dest,headers={**headers[s],"X-Role":p}).status_code==403
+call(s,"GET",dest+"?role=producer",403)
+print("PASS destinations 401 absent/invalide, 403 cinq rôles et usurpation")
+resp=client.get("/tracking"+dest,headers=headers[p])
+assert resp.status_code==200 and resp.headers["cache-control"]=="no-store"
+stores=resp.json()
+assert stores==[dict(id=ids[s],display_name="DEMO-008Q-store",role="store")]
+chosen=stores[0]["id"]
+with Session(engine) as c, c.begin():
+    outlet=c.get(a.TrackingAccount,chosen)
+    outlet.active=False
+assert call(p,"GET",dest)==[]
+post(base+"/shipments",403,product_id=prod,destination_id=chosen,qr_codes=qr)
+with Session(engine) as c, c.begin():
+    c.get(a.TrackingAccount,chosen).active=True
+    extra,_=a.provision(c,"store","A test")
+    extra_id=extra.id
+    extra.email="private@example.invalid"
+    inactive,_=a.provision(c,"store","Inactive")
+    inactive.active=False
+    mismatch,_=a.provision(c,"store","Mismatched")
+    mismatch.store_id=chosen
+    orphan,_=a.provision(c,"store","Orphan")
+    c.delete(c.get(a.TrackingPartner,orphan.id))
+assert call(p,"GET",dest)==[dict(id=extra_id,display_name="A test",role="store")]+stores
+print("PASS liste vide, deux magasins actifs triés, trois champs stricts, exclusions et destination désactivée")
+shipment=post(base+"/shipments",product_id=prod,destination_id=chosen,qr_codes=qr)["id"]
+with Session(engine) as c:
+    assert c.get(m.TrackingShipment,shipment).store_id==chosen
+print("PASS expédition 201, destination issue du GET confirmée en PostgreSQL")
 events="/shipments/"+shipment+"/events"
 site="/stores/"+ids[s]
 for role in ["restaurateur","wholesaler","transformer"]:
@@ -146,6 +181,7 @@ print("PASS parcours et refus inter-organisations, historique et stock")
 for r in g.ROLES:
     call(r,"DELETE","/phase1/sessions/current",204)
     call(r,"GET","/phase1/me",401)
+    call(r,"GET",dest,401)
 def reconnect():
     for r in g.ROLES:
         t=call(None,"POST","/phase1/sessions",201,account_id=ids[r],password=pw[r])["token"]
@@ -157,6 +193,7 @@ with engine.begin() as c:
     c.execute(text("update tracking_phase1_sessions set expires_at=now()-interval '1 second' where revoked_at is null"))
 for r in g.ROLES:
     call(r,"GET","/phase1/me",401)
+    call(r,"GET",dest,401)
 print("PASS 6 déconnexions, 6 durées 1h et 6 expirations forcées (401)")
 
 engine.dispose()
