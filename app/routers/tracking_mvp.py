@@ -37,7 +37,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from app.models.tracking_mvp import (
@@ -180,8 +180,14 @@ def create_family(
     previous = replay(db, x_partner_id, payload)
     if previous is not None:
         return {"id": previous.aggregate_id, "status": "Déjà présent", "event_id": previous.id}
+    db.scalar(select(TrackingAccount.id).where(TrackingAccount.id == partner_id).with_for_update())
+    if not payload.name.strip() or len(payload.category or "") > 120 or len(payload.season or "") > 80:
+        raise HTTPException(422)
+    if db.scalar(select(TrackingFamily.id).where(TrackingFamily.partner_id == partner_id,
+            func.lower(func.trim(TrackingFamily.name)) == func.lower(payload.name.strip()))):
+        raise HTTPException(409, "Famille existante")
     family = TrackingFamily(
-        id=str(uuid.uuid4()), partner_id=partner_id, name=payload.name,
+        id=str(uuid.uuid4()), partner_id=partner_id, name=payload.name.strip(),
         category=payload.category, season=payload.season,
     )
     db.add(family)
@@ -210,8 +216,14 @@ def create_product(
     previous = replay(db, x_partner_id, payload, family_id)
     if previous is not None:
         return {"id": previous.aggregate_id, "status": "Déjà présent", "event_id": previous.id}
+    db.scalar(select(TrackingAccount.id).where(TrackingAccount.id == x_partner_id).with_for_update())
+    if not payload.name.strip() or len(payload.sku or "") > 120:
+        raise HTTPException(422)
+    if db.scalar(select(TrackingProduct.id).where(TrackingProduct.family_id == family_id,
+            func.lower(func.trim(TrackingProduct.name)) == func.lower(payload.name.strip()))):
+        raise HTTPException(409, "Produit existant")
     product = TrackingProduct(
-        id=str(uuid.uuid4()), family_id=family_id, name=payload.name, sku=payload.sku,
+        id=str(uuid.uuid4()), family_id=family_id, name=payload.name.strip(), sku=payload.sku,
     )
     db.add(product)
     event = append_event(
@@ -415,3 +427,9 @@ def store_stock(
         {"id": item.id, "product_id": item.product_id, "qr_code": item.qr_code, "received_at": item.received_at}
         for item in items
     ]
+
+
+# Mounted by the existing Tracking router. No dependency on JN.
+from app.routers.tracking_professional import router as professional_router
+
+router.include_router(professional_router)

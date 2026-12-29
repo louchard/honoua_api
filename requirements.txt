@@ -18,3 +18,4 @@ gunicorn==21.2.0
 
 psycopg[binary]
 cryptography>=46,<51
+email-validator>=2.2,<3
