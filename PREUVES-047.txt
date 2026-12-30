@@ -1,0 +1,18 @@
+JN-ADMIN-TRACKING-JN-ASSERTION-047
+Décision: PASS sous réserve de l'émission réelle par le fournisseur JN
+Base: Backend bridge 046 df9fdc72a8ab0c9e3784c9017f8b0bb987bcd4de
+Tests: PostgreSQL 16.2 isolé
+
+test047.py: PASS 6 groupes
+  - session Tracking Directeur conservée
+  - assertion valide via Authorization et scope de lecture
+  - issuer, expiration, signature, rôle et permission refusés si invalides
+  - partenaire et anonyme refusés sans création de compte
+  - statistiques, sessions, détail et CSV/XLSX protégés
+  - isolation organisation et événements pseudonymisés inchangés
+
+test046.py: PASS
+test043.py: PASS, 42 requêtes HTTP, 6 groupes
+
+Non exécuté: émission par M9/login JN réel, configuration Render, déploiement et production.
+

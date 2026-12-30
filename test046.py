@@ -28,6 +28,7 @@ from app.routers import tracking_mvp
 ROOT = Path(__file__).resolve().parent
 BRIDGE_SECRET = secrets.token_urlsafe(48)
 os.environ["TRACKING_JN_BRIDGE_SECRET"] = BRIDGE_SECRET
+os.environ["TRACKING_JN_BRIDGE_ISSUER"] = "https://jn.test.honoua.local"
 os.environ["TRACKING_ANALYTICS_PEPPER"] = secrets.token_urlsafe(48)
 
 
@@ -106,7 +107,7 @@ def b64(value):
 def bridge(scope=scope_a, role="director_jn", permissions=None, exp=None):
     issued = int(__import__("time").time())
     header = b64({"alg": "HS256", "typ": "HonouaJN"})
-    payload = b64({"sub": "jn-director-a", "scope": scope, "role": role, "permissions": permissions or ["tracking.read"], "aud": "honoua-tracking-admin", "iat": issued, "exp": exp or issued + 300, "jti": "bridge-jti-043"})
+    payload = b64({"iss": "https://jn.test.honoua.local", "sub": "jn-director-a", "scope": scope, "role": role, "permissions": permissions or ["tracking.read"], "aud": "honoua-tracking-admin", "iat": issued, "exp": exp or issued + 300, "jti": "bridge-jti-043"})
     signature = base64.urlsafe_b64encode(hmac.new(BRIDGE_SECRET.encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest()).decode().rstrip("=")
     return {"Authorization": f"Bearer {header}.{payload}.{signature}"}
 
@@ -152,3 +153,4 @@ print("PASS 02 signed JN assertion grants read-only analytics scope without acco
 print("PASS 03 partner, missing, expired and forged assertions refused")
 print("PASS 04 filters, sessions, detail and CSV/XLSX exports protected")
 print("PASS 05 organisation scope isolated and pseudonymised events unchanged")
+

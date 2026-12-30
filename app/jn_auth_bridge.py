@@ -19,6 +19,7 @@ from app.routers import tracking_accounts as accounts
 AUDIENCE = "honoua-tracking-admin"
 MAX_LIFETIME = 3600
 SAFE_ID = re.compile(r"^[A-Za-z0-9._:-]{1,36}$")
+SAFE_ISSUER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{1,127}$")
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,19 @@ def _secret() -> bytes:
     value = os.environ.get("TRACKING_JN_BRIDGE_SECRET", "").encode()
     if len(value) < 32 or value.strip() != value:
         raise HTTPException(503, "Pont d’authentification indisponible")
+    return value
+
+
+def _issuer() -> str:
+    """Return the explicitly configured JN login issuer.
+
+    The issuer is intentionally not hard-coded: the isolated Tracking service
+    must be paired with the real JN login provider during deployment.  Missing
+    configuration is a service error, never an authentication bypass.
+    """
+    value = os.environ.get("TRACKING_JN_BRIDGE_ISSUER", "")
+    if not SAFE_ISSUER.fullmatch(value):
+        raise HTTPException(503, "Émetteur JN non configuré")
     return value
 
 
@@ -67,6 +81,8 @@ def _bridge_assertion(token: str) -> DirectorPrincipal:
     payload = _decode(payload_raw)
     if header.get("alg") != "HS256" or header.get("typ") != "HonouaJN":
         raise HTTPException(401, "Assertion JN invalide")
+    if payload.get("iss") != _issuer():
+        raise HTTPException(401, "Émetteur JN invalide")
     if payload.get("aud") != AUDIENCE or payload.get("role") != "director_jn":
         raise HTTPException(403, "Rôle Directeur JN requis")
     permissions = payload.get("permissions", [])
@@ -110,3 +126,4 @@ def authenticate(request: Request, db: Session) -> DirectorPrincipal:
             raise HTTPException(403, "Accès Directeur JN requis")
         return DirectorPrincipal(account.organization_id, account.id, "tracking_session", account.id)
     return _bridge_assertion(token)
+
