@@ -14,11 +14,21 @@ from test011 import (
     secrets,
     reconnect,
 )
-import os, time
+import os, uuid
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
-from cryptography.fernet import Fernet
 from app.routers import tracking_professional as b
+from app import tracking_invitations as inv
+import invite033
+
+with Session(engine) as staging:
+    invite033.prepare(staging)
+    invite033.verify(staging)
+    staging.rollback()
+    assert (
+        staging.scalar(text("SELECT to_regclass('public.tracking_professional_030')"))
+        is None
+    )
+print("PASS 035 initialisation 030 + 033 sur 020 et annulation transactionnelle")
 
 with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
     conn.exec_driver_sql(Path(__file__).with_name("migration030.sql").read_text())
@@ -28,7 +38,13 @@ call("director_jn", "GET", "/phase4/profile", 403)
 call("director_jn", "GET", "/phase4/catalog", 403)
 call(None, "GET", "/phase4/profile", 401)
 call(None, "GET", "/phase4/catalog", 401)
-os.environ["TRACKING_030_INVITE_KEY"] = Fernet.generate_key().decode()
+os.environ["TRACKING_INVITATION_PEPPER"] = secrets.token_hex(32)
+invite033.execute(engine, "init")
+
+
+def issue(role, email, bid):
+    with Session(engine) as db, db.begin():
+        return inv.issue(db, str(uuid.uuid4()), role, email, bid)
 
 
 def data(r, i):
@@ -43,7 +59,7 @@ def data(r, i):
         locality="Private site",
         specifics={b.FIELDS[r]: "Private activity"},
         password=secrets.token_urlsafe(27),
-        invitation=b.issue(r, email, bid),
+        invitation=issue(r, email, bid),
     )
 
 
@@ -68,10 +84,17 @@ reject(dict(sample, password=secrets.token_hex(3)), 422)
 reject(dict(sample, email="other@example.org"), 403)
 reject(dict(sample, specifics={"cuisine_type": "test"}), 422)
 reject(dict(sample, display_name="   "), 422)
-with patch("time.time", return_value=time.time() + 90000):
-    reject(sample, 403)
+expired = data("producer", 101)
+with engine.begin() as conn:
+    conn.execute(
+        text("""UPDATE tracking_invitation_033
+        SET issued_at=issued_at-interval '25 hours',expires_at=expires_at-interval '25 hours'
+        WHERE token_hash=:h"""),
+        dict(h=inv.mac(inv.pepper(), "035/token", expired["invitation"])),
+    )
+reject(expired, 403)
 try:
-    b.issue("director_jn", sample["email"], sample["business_id"])
+    issue("director_jn", sample["email"], sample["business_id"])
 except ValueError:
     pass
 else:
@@ -141,8 +164,16 @@ call(
 )
 same = data("producer", 22)
 same["business_id"] = "demo 000000"
-same["invitation"] = b.issue("producer", same["email"], same["business_id"])
+same["invitation"] = issue("producer", same["email"], same["business_id"])
 reject(same, 409)
+with engine.connect() as conn:
+    assert conn.scalar(
+        text(
+            "SELECT consumed_at IS NULL FROM tracking_invitation_033 WHERE token_hash=:h"
+        ),
+        dict(h=inv.mac(inv.pepper(), "035/token", same["invitation"])),
+    )
+print("PASS 035 conflit établissement en SQL, consommation annulée")
 with ThreadPoolExecutor(2) as pool:
     responses = list(pool.map(signup, [sample, sample]))
 assert sorted(x.status_code for x in responses) == [201, 409]

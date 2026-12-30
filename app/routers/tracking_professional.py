@@ -3,25 +3,26 @@
 import json
 import os
 import uuid
-import re
 from typing import Annotated, Literal
-from cryptography.fernet import Fernet, InvalidToken
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.routing import APIRoute
 from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import (
     BaseModel,
     EmailStr,
     Field,
     SecretStr,
     StringConstraints,
-    TypeAdapter,
 )
-from sqlalchemy import select, text, func
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import IntegrityError
+
+from app import tracking_invitations as invitations
+from app.models.tracking_mvp import TrackingFamily as F
+from app.models.tracking_mvp import TrackingProduct as P
 from app.routers import tracking_accounts as a
-from app.models.tracking_mvp import TrackingFamily as F, TrackingProduct as P
 
 FIELDS = {
     "producer": "production_type",
@@ -52,6 +53,8 @@ class SafeRoute(APIRoute):
                 raise HTTPException(422, "Données invalides") from None
             except IntegrityError:
                 raise HTTPException(409, "Conflit de données") from None
+            except SQLAlchemyError:
+                raise HTTPException(503, "Service indisponible") from None
             response.headers["Cache-Control"] = "no-store"
             return response
 
@@ -85,33 +88,6 @@ class EmailLogin(BaseModel, extra="forbid"):
     password: SecretStr = Field(max_length=128)
 
 
-def cipher():
-    try:
-        return Fernet(os.environ["TRACKING_030_INVITE_KEY"].encode())
-    except (KeyError, ValueError):
-        raise HTTPException(503, "Invitations indisponibles") from None
-
-
-def business(value):
-    value = re.sub(r"[ .-]", "", value.strip()).upper()
-    if not re.fullmatch("[A-Z0-9]{6,64}", value):
-        raise HTTPException(422, "Identifiant professionnel invalide")
-    return value
-
-
-def issue(role, email, business_id):
-    if role not in FIELDS:
-        raise ValueError("Rôle non admis")
-    data = [
-        "tracking030",
-        str(uuid.uuid4()),
-        role,
-        str(TypeAdapter(EmailStr).validate_python(email)).lower(),
-        business(business_id),
-    ]
-    return cipher().encrypt(json.dumps(data).encode()).decode()
-
-
 def details(profile, role):
     if role not in FIELDS:
         raise HTTPException(403)
@@ -139,19 +115,20 @@ def deny_override(request):
 @router.post("/accounts", status_code=201)
 def register(payload: Registration, request: Request, db: DB):
     deny_override(request)
+    email = payload.email.lower()
     try:
-        tag, nonce, role, email, bid = json.loads(
-            cipher().decrypt(payload.invitation.get_secret_value().encode(), ttl=86400)
+        bid = invitations.business_id(payload.business_id)
+        nonce, role = invitations.consume(
+            db, payload.invitation.get_secret_value(), email, bid
         )
-    except (InvalidToken, ValueError, TypeError):
+    except ValueError:
+        raise HTTPException(422, "Identifiant professionnel invalide") from None
+    except invitations.Unavailable:
+        raise HTTPException(503, "Invitations indisponibles") from None
+    except invitations.Refused:
         raise HTTPException(403, "Invitation refusée") from None
-    if (
-        tag != "tracking030"
-        or role not in FIELDS
-        or email != payload.email.lower()
-        or bid != business(payload.business_id)
-    ):
-        raise HTTPException(403, "Invitation refusée")
+    except invitations.Consumed:
+        raise HTTPException(409, "Conflit de données") from None
     fields = details(payload, role)
     pw = payload.password.get_secret_value()
     if not pw.strip() or len(set(pw)) < 5:
