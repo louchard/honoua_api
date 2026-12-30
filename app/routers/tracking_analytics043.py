@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.jn_auth_bridge import authenticate
 from app.routers import tracking_accounts as accounts
 
 try:
@@ -190,12 +191,7 @@ def optional_actor(request: Request, db: Session):
 
 
 def director(request: Request, db: DB):
-    actor = optional_actor(request, db)
-    if actor is None:
-        raise HTTPException(401, "Session Directeur JN requise")
-    if actor.role != "director_jn":
-        raise HTTPException(403, "Accès Directeur JN requis")
-    return actor
+    return authenticate(request, db)
 
 
 def insert_conditions(query: AnalyticsQuery, actor, args: dict) -> str:
@@ -221,6 +217,11 @@ def response_state(total: int, data):
         "data": data,
         "message": None if total else "Aucune donnée pour les filtres choisis",
     }
+
+
+@router.get("/auth-bridge/me")
+def auth_bridge_me(principal=Depends(director)):
+    return {"authenticated": True, "role": "director_jn", "source": principal.source}
 
 
 @router.post("/events", status_code=201)
