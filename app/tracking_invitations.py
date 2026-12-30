@@ -107,8 +107,8 @@ def issue(db, batch, role, email, bid):
     return None
 
 
-def consume(db, raw, email, bid):
-    """Lock, validate, and mark on the same SQLAlchemy transaction as provision()."""
+def authorize(db, raw, email, bid):
+    """Lock and authenticate a private invitation without redeeming it."""
     key = pepper()
     check_database(db)
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", raw):
@@ -136,6 +136,21 @@ def consume(db, raw, email, bid):
         raise Refused()
     if row["consumed_at"] is not None:
         raise Consumed()
+    if not db.scalar(
+        text("""
+        SELECT issued_at <= clock_timestamp() AND expires_at > clock_timestamp()
+           AND expires_at = issued_at + interval '24 hours'
+        FROM public.tracking_invitation_033 WHERE invitation_id=CAST(:iid AS uuid)
+        """),
+        {"iid": iid},
+    ):
+        raise Refused()
+    return iid, role
+
+
+def consume(db, raw, email, bid):
+    """Lock, validate, and mark on the same SQLAlchemy transaction as provision()."""
+    iid, role = authorize(db, raw, email, bid)
     # Check the wall clock *after* obtaining the row, including after a lock wait.
     accepted = db.scalar(
         text("""

@@ -115,12 +115,20 @@ def deny_override(request):
 @router.post("/accounts", status_code=201)
 def register(payload: Registration, request: Request, db: DB):
     deny_override(request)
+    bid, nonce, role = invitation_identity(payload, db)
+    account = create_account(db, payload, bid, nonce, role, details(payload, role))
+    result = dict(id=account.id, role=role, display_name=account.display_name)
+    db.commit()
+    return result
+
+
+def invitation_identity(payload, db, *, redeem=True):
     email = payload.email.lower()
     try:
         bid = invitations.business_id(payload.business_id)
-        nonce, role = invitations.consume(
-            db, payload.invitation.get_secret_value(), email, bid
-        )
+        verify = invitations.consume if redeem else invitations.authorize
+        nonce, role = verify(db, payload.invitation.get_secret_value(), email, bid)
+        return bid, nonce, role
     except ValueError:
         raise HTTPException(422, "Identifiant professionnel invalide") from None
     except invitations.Unavailable:
@@ -129,7 +137,11 @@ def register(payload: Registration, request: Request, db: DB):
         raise HTTPException(403, "Invitation refusée") from None
     except invitations.Consumed:
         raise HTTPException(409, "Conflit de données") from None
-    fields = details(payload, role)
+
+
+def create_account(db, payload, bid, nonce, role, fields):
+    """030 and 039 commit only after the entire registration succeeds."""
+    email = payload.email.lower()
     pw = payload.password.get_secret_value()
     if not pw.strip() or len(set(pw)) < 5:
         raise HTTPException(422, "Mot de passe insuffisant")
@@ -149,9 +161,7 @@ def register(payload: Registration, request: Request, db: DB):
         ),
         dict(id=account.id, email=email, bid=bid, nonce=nonce, **fields),
     )
-    result = dict(id=account.id, role=role, display_name=account.display_name)
-    db.commit()
-    return result
+    return account
 
 
 @router.post("/sessions", status_code=201)
@@ -197,6 +207,7 @@ def profile(actor: Actor, db: DB):
 
 @router.put("/profile")
 def edit(payload: Profile, actor: Actor, db: DB):
+    lock(db, actor.id)
     profile_of(actor, db)
     fields = details(payload, actor.role)
     db.execute(
