@@ -432,6 +432,8 @@ def store_stock(
 # Mounted by the existing Tracking router. No dependency on JN.
 from app.routers.tracking_professional import router as professional_router
 from app.routers.tracking_registration import router as registration_router
+from app.routers.tracking_analytics043 import router as analytics_router
 
 router.include_router(professional_router)
 router.include_router(registration_router)
+router.include_router(analytics_router)
