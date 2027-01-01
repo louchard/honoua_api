@@ -1,0 +1,121 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Honoua Tracking telemetry collection 056",
+    "version": "056.0"
+  },
+  "servers": [
+    { "url": "https://honoua-tracking-mvp-api.onrender.com" }
+  ],
+  "paths": {
+    "/tracking/admin/analytics/events": {
+      "post": {
+        "summary": "Record a validated public or authenticated telemetry event",
+        "security": [{}, { "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/Event" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Event recorded" },
+          "200": { "description": "Idempotent duplicate" },
+          "403": { "description": "Origin or partner access refused" },
+          "409": { "description": "Event key reused with different content" },
+          "422": { "description": "Invalid payload or origin/surface mismatch" }
+        }
+      }
+    },
+    "/tracking/admin/analytics/summary": {
+      "get": {
+        "summary": "Read aggregated telemetry",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/AnalyticsFilters" }],
+        "responses": { "200": { "description": "Summary or empty state" }, "401": { "description": "Missing director session" }, "403": { "description": "Partner refused" } }
+      }
+    },
+    "/tracking/admin/analytics/sessions": {
+      "get": {
+        "summary": "List pseudonymised sessions",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/AnalyticsFilters" }],
+        "responses": { "200": { "description": "Sessions" }, "401": { "description": "Missing director session" }, "403": { "description": "Partner refused" } }
+      }
+    },
+    "/tracking/admin/analytics/sessions/{session_id}": {
+      "get": {
+        "summary": "Read one pseudonymised session",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "session_id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
+        ],
+        "responses": { "200": { "description": "Session detail" }, "401": { "description": "Missing director session" }, "404": { "description": "Session absent or outside organisation" } }
+      }
+    },
+    "/tracking/admin/analytics/errors-abandons": {
+      "get": {
+        "summary": "Read errors and abandonments",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/AnalyticsFilters" }],
+        "responses": { "200": { "description": "Error and abandonment counts" }, "401": { "description": "Missing director session" }, "403": { "description": "Partner refused" } }
+      }
+    },
+    "/tracking/admin/analytics/export": {
+      "get": {
+        "summary": "Export filtered telemetry",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/AnalyticsFilters" },
+          { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["csv", "xlsx"], "default": "csv" } }
+        ],
+        "responses": { "200": { "description": "CSV or XLSX export" }, "401": { "description": "Missing director session" }, "403": { "description": "Partner refused" } }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer" }
+    },
+    "parameters": {
+      "AnalyticsFilters": {
+        "name": "period",
+        "in": "query",
+        "schema": { "type": "string", "enum": ["day", "week", "month"], "default": "day" },
+        "description": "Additional filters are source, surface, page, device, actor_role, journey, date_from and date_to."
+      }
+    },
+    "schemas": {
+      "Event": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["client_session", "client_event_id", "event_type", "browser", "surface"],
+        "properties": {
+          "client_session": { "type": "string", "minLength": 16, "maxLength": 256 },
+          "client_visitor": { "type": "string", "minLength": 16, "maxLength": 256 },
+          "client_event_id": { "type": "string", "minLength": 8, "maxLength": 180 },
+          "event_type": { "type": "string", "enum": ["session_start", "page_view", "navigation", "product_search", "product_view", "qr_scan", "cart_add", "guidance_start", "error", "abandonment", "session_end"] },
+          "page": { "type": "string", "maxLength": 160 },
+          "from_screen": { "type": "string", "maxLength": 160 },
+          "to_screen": { "type": "string", "maxLength": 160 },
+          "source": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]*$", "default": "direct" },
+          "device": { "type": "string", "enum": ["desktop", "tablet", "mobile", "unknown"], "default": "unknown" },
+          "browser": { "type": "string", "maxLength": 80, "description": "Normalised browser label, never a raw User-Agent." },
+          "surface": { "type": "string", "enum": ["app_honoua", "jn_m9", "jn_m015", "unknown"] },
+          "journey": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]*$", "default": "unknown" },
+          "data": { "type": "object", "maxProperties": 16, "additionalProperties": false }
+        }
+      }
+    }
+  }
+}

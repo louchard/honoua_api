@@ -44,6 +44,12 @@ EventType = Literal[
 ]
 Device = Literal["desktop", "tablet", "mobile", "unknown"]
 Period = Literal["day", "week", "month"]
+Surface = Literal["app_honoua", "jn_m9", "jn_m015", "unknown"]
+KNOWN_SURFACE_ORIGINS = {
+    "https://app.honoua.com": "app_honoua",
+    "https://honoua-m9-frontend.onrender.com": "jn_m9",
+    "https://honoua-m015-frontend.onrender.com": "jn_m015",
+}
 Token = Annotated[
     str,
     StringConstraints(
@@ -82,6 +88,7 @@ class Event(BaseModel, extra="forbid"):
     ] = "direct"
     device: Device = "unknown"
     browser: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    surface: Surface = "unknown"
     journey: Annotated[
         str,
         StringConstraints(
@@ -95,10 +102,14 @@ class Event(BaseModel, extra="forbid"):
 
     @model_validator(mode="after")
     def safe_navigation_labels(self):
-        for field in ("page", "from_screen", "to_screen"):
+        for field in ("page", "from_screen", "to_screen", "journey"):
             value = getattr(self, field)
             if value and ("://" in value or "?" in value or "#" in value or "\x00" in value):
                 raise ValueError("Utiliser un nom d'écran, sans URL ni paramètres")
+            if value and re.search(r"(^|[/_.-])(admin|administration)([/_.-]|$)", value.casefold()):
+                raise ValueError("Le parcours d'administration n'est pas collecté")
+        if re.search(r"(Mozilla/|AppleWebKit/|Gecko/|Chrome/)", self.browser, re.IGNORECASE):
+            raise ValueError("Le navigateur doit être normalisé")
         return self
 
 
@@ -109,6 +120,8 @@ class AnalyticsQuery(BaseModel):
     date_to: datetime | None = None
     source: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9][a-z0-9_.-]*$")
     device: Device | None = None
+    surface: Surface | None = None
+    page: str | None = Field(default=None, max_length=160)
     role_filter: str | None = Field(
         default=None,
         alias="actor_role",
@@ -124,6 +137,28 @@ router = APIRouter(
     route_class=SafeRoute,
 )
 DB = Annotated[Session, Depends(accounts.get_accounts_db)]
+
+
+def allowed_collection_origins() -> set[str]:
+    raw = os.environ.get("TRACKING_ANALYTICS_ALLOWED_ORIGINS", "")
+    values = {item.strip() for item in raw.split(",") if item.strip()}
+    if "*" in values:
+        raise HTTPException(503, "Origines de collecte invalides")
+    return values
+
+
+def validate_collection_origin(request: Request, surface: str) -> None:
+    allowed = allowed_collection_origins()
+    if not allowed:
+        raise HTTPException(503, "Origines de collecte non configurées")
+    origin = request.headers.get("origin")
+    if not origin:
+        return
+    if origin not in allowed:
+        raise HTTPException(403, "Origine de collecte refusée")
+    expected = KNOWN_SURFACE_ORIGINS.get(origin)
+    if expected and expected != surface:
+        raise HTTPException(422, "Origine et surface incohérentes")
 
 ALLOWED_DATA = {
     "error_code",
@@ -202,7 +237,10 @@ def insert_conditions(query: AnalyticsQuery, actor, args: dict) -> str:
         raise HTTPException(422, "Période invalide")
     conditions.append("(organization_id IS NULL OR organization_id = :organization_id)")
     args["organization_id"] = actor.organization_id
-    for field, column in (("source", "source"), ("device", "device"), ("role_filter", "role"), ("journey", "journey")):
+    for field, column in (
+        ("source", "source"), ("device", "device"), ("role_filter", "role"),
+        ("journey", "journey"), ("surface", "surface"), ("page", "page"),
+    ):
         value = getattr(query, field)
         if value is not None:
             conditions.append(f"{column} = :{field}")
@@ -226,6 +264,7 @@ def auth_bridge_me(principal=Depends(director)):
 
 @router.post("/events", status_code=201)
 def event(payload: Event, request: Request, response: Response, db: DB):
+    validate_collection_origin(request, payload.surface)
     actor = optional_actor(request, db)
     session_key = pseudonym("session", payload.client_session)
     visitor_key = pseudonym("visitor", payload.client_visitor or payload.client_session)
@@ -241,6 +280,7 @@ def event(payload: Event, request: Request, response: Response, db: DB):
         "device": payload.device,
         "browser": payload.browser,
         "journey": payload.journey,
+        "surface": payload.surface,
         "data": data,
         "role": role,
         "organization_id": organization_id,
@@ -256,9 +296,9 @@ def event(payload: Event, request: Request, response: Response, db: DB):
             text("""
                 INSERT INTO tracking_analytics_043.events
                 (dedupe_key,fingerprint,session_key,visitor_key,event_type,page,from_screen,to_screen,
-                 source,device,browser,role,journey,organization_id,data)
+                source,device,browser,role,journey,surface,organization_id,data)
                 VALUES (:dedupe,:fingerprint,:session,:visitor,:event_type,:page,:from_screen,:to_screen,
-                        :source,:device,:browser,:role,:journey,:organization_id,CAST(:data AS jsonb))
+                        :source,:device,:browser,:role,:journey,:surface,:organization_id,CAST(:data AS jsonb))
                 ON CONFLICT (dedupe_key) DO NOTHING
                 RETURNING event_id::text
             """),
@@ -276,6 +316,7 @@ def event(payload: Event, request: Request, response: Response, db: DB):
                 "browser": payload.browser,
                 "role": role,
                 "journey": payload.journey,
+                "surface": payload.surface,
                 "organization_id": organization_id,
                 "data": json.dumps(data, ensure_ascii=False),
             },
@@ -352,7 +393,8 @@ def sessions(query: Annotated[AnalyticsQuery, Depends()], actor=Depends(director
                count(*)::int AS events,
                bool_or(event_type='session_end') AS ended,
                (array_agg(source ORDER BY occurred_at))[1] AS source,
-               (array_agg(journey ORDER BY occurred_at))[1] AS journey
+               (array_agg(journey ORDER BY occurred_at))[1] AS journey,
+               (array_agg(surface ORDER BY occurred_at))[1] AS surface
         FROM tracking_analytics_043.events WHERE {where}
         GROUP BY session_key ORDER BY last_seen_at DESC
     """), args).mappings().all()
@@ -364,7 +406,7 @@ def session_detail(session_id: str, actor=Depends(director), db: DB = None):
     if not re.fullmatch(r"[0-9a-f]{64}", session_id):
         raise HTTPException(422, "Session pseudonymisée invalide")
     rows = db.execute(text("""
-        SELECT occurred_at,event_type,page,from_screen,to_screen,source,device,browser,role,journey,data
+        SELECT occurred_at,event_type,page,from_screen,to_screen,source,device,browser,role,journey,surface,data
         FROM tracking_analytics_043.events
         WHERE session_key=:session AND (organization_id IS NULL OR organization_id=:organization_id)
         ORDER BY occurred_at,event_id
@@ -392,7 +434,7 @@ def export_rows(query: AnalyticsQuery, actor, db: Session):
     where = insert_conditions(query, actor, args)
     return db.execute(text(f"""
         SELECT occurred_at,session_key AS session_id,visitor_key AS visitor_id,event_type,
-               page,from_screen,to_screen,source,device,browser,role,journey,data
+               page,from_screen,to_screen,source,device,browser,role,journey,surface,data
         FROM tracking_analytics_043.events WHERE {where}
         ORDER BY occurred_at,event_id
     """), args).mappings().all()
@@ -400,7 +442,7 @@ def export_rows(query: AnalyticsQuery, actor, db: Session):
 
 CSV_COLUMNS = [
     "occurred_at", "session_id", "visitor_id", "event_type", "page", "from_screen",
-    "to_screen", "source", "device", "browser", "role", "journey", "data",
+    "to_screen", "source", "device", "browser", "role", "journey", "surface", "data",
 ]
 
 

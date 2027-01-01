@@ -1,0 +1,17 @@
+JN-TRACKING-M9-BE-COLLECTE-056
+Date : 1er janvier 2027, Europe/Paris
+Décision : PASS isolé
+
+PASS | trois origines strictes et surfaces distinctes
+PASS | événements publics et authentifiés avec rôle serveur
+PASS | pseudonymes, idempotence et rejeu
+PASS | agrégations, filtres page/source/appareil/parcours
+PASS | sessions, erreurs, abandons, CSV et XLSX
+PASS | payloads invalides et parcours administration refusés
+PASS | partenaire fictif 403 et routes admin protégées
+PASS | rollback 056 puis réapplication sans perte de lignes
+
+Base : PostgreSQL 16.2, boucle locale, données synthétiques.
+Migration : migration056.sql
+Rollback : rollback056.sql
+Accès distant et navigateur vierge : non exécutés.
