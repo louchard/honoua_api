@@ -1,0 +1,16 @@
+JN-ADMIN-TRACKING-ANALYTICS-054
+Date : 1er janvier 2027, Europe/Paris
+Décision : PASS isolé
+
+PASS | configuration privée de collecte validée sans exposition
+PASS | migration 043 appliquée et table events restaurée
+PASS | un partenaire fictif temporaire refusé en 403
+PASS | agrégations, filtres, sessions et exports CSV/XLSX
+PASS | isolation organisationnelle et état vide
+PASS | rollback 043 puis réactivation sans perte
+PASS | PostgreSQL isolé détruit en fin de recette
+
+Base : PostgreSQL 16.2, boucle locale, données synthétiques.
+Migration réutilisée : migration043.sql
+Rollback réutilisé : rollback043.sql
+Accès distant : non exécuté.
