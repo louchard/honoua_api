@@ -63,7 +63,7 @@ def _b64(value: object) -> str:
     return base64.urlsafe_b64encode(encoded).decode().rstrip("=")
 
 
-def issue_assertion(context: JNDirectorContext, ttl_seconds: int = 300, now: int | None = None) -> str:
+def issue_assertion(context: JNDirectorContext, ttl_seconds: int = 300) -> str:
     """Issue one short-lived assertion from a trusted JN session.
 
     The function has no request object and no public endpoint.  ``scope``,
@@ -87,7 +87,7 @@ def issue_assertion(context: JNDirectorContext, ttl_seconds: int = 300, now: int
     if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 1 <= ttl_seconds <= MAX_LIFETIME:
         raise ValueError("Durée d’assertion invalide")
     secret = _secret()
-    issued = int(time.time() if now is None else now)
+    issued = int(time.time())
     header = {"alg": "HS256", "typ": "HonouaJN"}
     payload = {
         "iss": _issuer(),
