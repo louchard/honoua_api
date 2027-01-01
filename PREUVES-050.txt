@@ -1,0 +1,19 @@
+JN-ADMIN-JN-AUTH-ISSUER-050
+Décision: PASS sous réserve de la connexion réelle au fournisseur JN/M9
+Base: Backend assertion 047 ea3201bf0d585d8392f794fdf65136a69ba2760e
+
+test050.py: PASS, 8 groupes
+  - session Directeur existante conservée
+  - émetteur isolé: iss/aud/role/permission/expiration/scope/jti
+  - contextes non authentifiés ou partenaires refusés
+  - assertions expirées, falsifiées ou mal émises refusées
+  - statistiques, sessions, détail et CSV/XLSX protégés
+  - isolation des organisations et pseudonymisation inchangées
+  - secret privé absent refusé, aucun endpoint public d’émission
+
+test047.py: PASS, test046.py: PASS
+test043.py: PASS, 42 requêtes HTTP, 6 groupes
+Compilation: PASS
+
+Non exécuté: login JN/M9 réel, configuration Render, déploiement et production.
+
