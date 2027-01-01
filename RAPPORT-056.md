@@ -3,6 +3,9 @@
 Date de qualification : 1er janvier 2027, Europe/Paris
 Décision : PASS isolé
 
+Code vérifié : branche `jn-tracking-m9-be-collecte-056`, commit
+`42a756e1adf14449a08bf939b33c7f59b6902aa6`, parent `b6b1259b0d9957d2f1b3623b22c5d9cb1b49e820`.
+
 ## Résultats
 
 Le Backend Tracking accepte les événements des trois surfaces avec une liste

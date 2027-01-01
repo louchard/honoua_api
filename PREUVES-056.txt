@@ -15,3 +15,4 @@ Base : PostgreSQL 16.2, boucle locale, données synthétiques.
 Migration : migration056.sql
 Rollback : rollback056.sql
 Accès distant et navigateur vierge : non exécutés.
+Code : louchard/honoua_api / jn-tracking-m9-be-collecte-056 / 42a756e1adf14449a08bf939b33c7f59b6902aa6
