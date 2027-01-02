@@ -1,0 +1,709 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Honoua · Collecte et consultation des visites",
+    "version": "059.0"
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "API isolée, origine relative"
+    }
+  ],
+  "paths": {
+    "/tracking/admin/analytics/events": {
+      "post": {
+        "summary": "Record a validated public or authenticated telemetry event",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Origin renseigné par le navigateur. Concordance exacte avec la liste et la surface du serveur."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Event"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Idempotent duplicate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "event_id",
+                    "session_id",
+                    "status"
+                  ],
+                  "properties": {
+                    "event_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "session_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "duplicate"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Event recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "event_id",
+                    "session_id",
+                    "status"
+                  ],
+                  "properties": {
+                    "event_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "session_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "recorded"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Bearer supplied but invalid"
+          },
+          "403": {
+            "description": "Origin or partner access refused"
+          },
+          "409": {
+            "description": "Event key reused with different content"
+          },
+          "422": {
+            "description": "Invalid payload or origin/surface mismatch"
+          },
+          "503": {
+            "description": "Collection unavailable or configuration invalid"
+          }
+        }
+      }
+    },
+    "/tracking/admin/analytics/summary": {
+      "get": {
+        "summary": "Read aggregated telemetry",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AnalyticsFilters"
+          },
+          {
+            "$ref": "#/components/parameters/source"
+          },
+          {
+            "$ref": "#/components/parameters/device"
+          },
+          {
+            "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/surface"
+          },
+          {
+            "$ref": "#/components/parameters/actor_role"
+          },
+          {
+            "$ref": "#/components/parameters/date_from"
+          },
+          {
+            "$ref": "#/components/parameters/date_to"
+          },
+          {
+            "$ref": "#/components/parameters/journey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Summary or empty state"
+          },
+          "401": {
+            "description": "Missing director session"
+          },
+          "403": {
+            "description": "Partner refused"
+          }
+        }
+      }
+    },
+    "/tracking/admin/analytics/sessions": {
+      "get": {
+        "summary": "List pseudonymised sessions",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AnalyticsFilters"
+          },
+          {
+            "$ref": "#/components/parameters/source"
+          },
+          {
+            "$ref": "#/components/parameters/device"
+          },
+          {
+            "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/surface"
+          },
+          {
+            "$ref": "#/components/parameters/actor_role"
+          },
+          {
+            "$ref": "#/components/parameters/date_from"
+          },
+          {
+            "$ref": "#/components/parameters/date_to"
+          },
+          {
+            "$ref": "#/components/parameters/journey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sessions"
+          },
+          "401": {
+            "description": "Missing director session"
+          },
+          "403": {
+            "description": "Partner refused"
+          }
+        }
+      }
+    },
+    "/tracking/admin/analytics/sessions/{session_id}": {
+      "get": {
+        "summary": "Read one pseudonymised session",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Session detail"
+          },
+          "401": {
+            "description": "Missing director session"
+          },
+          "403": {
+            "description": "Director access required"
+          },
+          "404": {
+            "description": "Session absent or outside organisation"
+          }
+        }
+      }
+    },
+    "/tracking/admin/analytics/errors-abandons": {
+      "get": {
+        "summary": "Read errors and abandonments",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AnalyticsFilters"
+          },
+          {
+            "$ref": "#/components/parameters/source"
+          },
+          {
+            "$ref": "#/components/parameters/device"
+          },
+          {
+            "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/surface"
+          },
+          {
+            "$ref": "#/components/parameters/actor_role"
+          },
+          {
+            "$ref": "#/components/parameters/date_from"
+          },
+          {
+            "$ref": "#/components/parameters/date_to"
+          },
+          {
+            "$ref": "#/components/parameters/journey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Error and abandonment counts"
+          },
+          "401": {
+            "description": "Missing director session"
+          },
+          "403": {
+            "description": "Partner refused"
+          }
+        }
+      }
+    },
+    "/tracking/admin/analytics/export": {
+      "get": {
+        "summary": "Export filtered telemetry",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AnalyticsFilters"
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "xlsx"
+              ],
+              "default": "csv"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/source"
+          },
+          {
+            "$ref": "#/components/parameters/device"
+          },
+          {
+            "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/surface"
+          },
+          {
+            "$ref": "#/components/parameters/actor_role"
+          },
+          {
+            "$ref": "#/components/parameters/date_from"
+          },
+          {
+            "$ref": "#/components/parameters/date_to"
+          },
+          {
+            "$ref": "#/components/parameters/journey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CSV or XLSX export"
+          },
+          "401": {
+            "description": "Missing director session"
+          },
+          "403": {
+            "description": "Partner refused"
+          }
+        }
+      }
+    },
+    "/tracking/admin/analytics/auth-bridge/me": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Direction JN",
+        "responses": {
+          "200": {
+            "description": "Director authorized"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Director access required"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "parameters": {
+      "AnalyticsFilters": {
+        "name": "period",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "day",
+            "week",
+            "month"
+          ],
+          "default": "day"
+        },
+        "description": "Additional filters are source, surface, page, device, actor_role, journey, date_from and date_to."
+      },
+      "source": {
+        "name": "source",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "device": {
+        "name": "device",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "desktop",
+            "tablet",
+            "mobile",
+            "unknown"
+          ],
+          "default": "unknown"
+        }
+      },
+      "page": {
+        "name": "page",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "surface": {
+        "name": "surface",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "app_honoua",
+            "jn_m9",
+            "jn_m015",
+            "unknown"
+          ]
+        }
+      },
+      "actor_role": {
+        "name": "actor_role",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "date_from": {
+        "name": "date_from",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "date_to": {
+        "name": "date_to",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "journey": {
+        "name": "journey",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "schemas": {
+      "Event": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "client_session",
+          "client_event_id",
+          "event_type",
+          "browser",
+          "surface"
+        ],
+        "properties": {
+          "client_session": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 256,
+            "pattern": "^[A-Za-z0-9._~-]+$"
+          },
+          "client_visitor": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 256,
+            "pattern": "^[A-Za-z0-9._~-]+$",
+            "description": "Toujours émis par l’application 059. Repli 056 sur la session si absent."
+          },
+          "client_event_id": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 180,
+            "pattern": "^[A-Za-z0-9._~-]+$"
+          },
+          "event_type": {
+            "type": "string",
+            "enum": [
+              "session_start",
+              "page_view",
+              "navigation",
+              "product_search",
+              "product_view",
+              "qr_scan",
+              "cart_add",
+              "guidance_start",
+              "error",
+              "abandonment",
+              "session_end"
+            ]
+          },
+          "page": {
+            "$ref": "#/components/schemas/Screen"
+          },
+          "from_screen": {
+            "$ref": "#/components/schemas/Screen"
+          },
+          "to_screen": {
+            "$ref": "#/components/schemas/Screen"
+          },
+          "source": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "default": "direct",
+            "enum": [
+              "direct",
+              "linkedin",
+              "referral",
+              "qr",
+              "other",
+              "organic"
+            ]
+          },
+          "device": {
+            "type": "string",
+            "enum": [
+              "desktop",
+              "tablet",
+              "mobile",
+              "unknown"
+            ],
+            "default": "unknown"
+          },
+          "browser": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Normalised browser label, never a raw User-Agent.",
+            "pattern": "^(?:[Ff]irefox|[Cc]hrome|[Ee]dge|[Oo]pera|[Ss]afari|[Oo]ther|unknown)$"
+          },
+          "surface": {
+            "type": "string",
+            "enum": [
+              "app_honoua",
+              "jn_m9",
+              "jn_m015"
+            ]
+          },
+          "journey": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "default": "unknown",
+            "enum": [
+              "shopping",
+              "discovery",
+              "unknown",
+              "consumer",
+              "published"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "maxProperties": 16,
+            "additionalProperties": false,
+            "properties": {
+              "error_code": {
+                "type": "string",
+                "enum": [
+                  "guidance_failed",
+                  "javascript",
+                  "mobile_guidance_failed",
+                  "mobile_qr_failed",
+                  "mobile_search_failed",
+                  "product_destination_failed",
+                  "product_not_found",
+                  "product_search_failed",
+                  "product_unavailable",
+                  "promise",
+                  "published_guidance_failed",
+                  "published_open_failed",
+                  "published_search_failed",
+                  "qa056",
+                  "qr_resolution_failed"
+                ]
+              },
+              "screen": {
+                "$ref": "#/components/schemas/Screen"
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "cancelled",
+                  "failure",
+                  "not_found",
+                  "success"
+                ]
+              },
+              "qr_type": {
+                "type": "string",
+                "enum": [
+                  "ean",
+                  "product",
+                  "qr",
+                  "store"
+                ]
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              },
+              "cart_item_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              },
+              "product_ref": {
+                "type": "string",
+                "pattern": "^ref-[0-9a-f]{8,64}$"
+              },
+              "qr_ref": {
+                "type": "string",
+                "pattern": "^ref-[0-9a-f]{8,64}$"
+              },
+              "query_ref": {
+                "type": "string",
+                "pattern": "^ref-[0-9a-f]{8,64}$"
+              }
+            }
+          }
+        },
+        "description": "page obligatoire pour page_view. from_screen et to_screen obligatoires pour navigation. Un rejeu conserve le contenu et les trois identifiants. Le serveur fixe le rôle."
+      },
+      "Screen": {
+        "type": "string",
+        "enum": [
+          "cart",
+          "catalog",
+          "catalogue",
+          "client-menu",
+          "consumer",
+          "consumer-cart",
+          "consumer-guidance",
+          "consumer-home",
+          "consumer-product",
+          "consumer-qr",
+          "consumer-search",
+          "eco_select",
+          "guidance",
+          "home",
+          "m0",
+          "mobile",
+          "mobile-cart",
+          "mobile-guidance",
+          "mobile-home",
+          "mobile-product",
+          "mobile-qr",
+          "mobile-search",
+          "product",
+          "published",
+          "published-cart",
+          "published-guidance",
+          "published-home",
+          "published-product",
+          "published-qr",
+          "published-search",
+          "qr",
+          "scan_impact",
+          "search",
+          "spatial",
+          "suivi_co2",
+          "unknown"
+        ]
+      }
+    }
+  }
+}

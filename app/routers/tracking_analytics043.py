@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.jn_auth_bridge import authenticate
+from app.analytics_origins059 import surface_for
 from app.routers import tracking_accounts as accounts
 
 try:
@@ -45,10 +46,19 @@ EventType = Literal[
 Device = Literal["desktop", "tablet", "mobile", "unknown"]
 Period = Literal["day", "week", "month"]
 Surface = Literal["app_honoua", "jn_m9", "jn_m015", "unknown"]
-KNOWN_SURFACE_ORIGINS = {
-    "https://app.honoua.com": "app_honoua",
-    "https://honoua-m9-frontend.onrender.com": "jn_m9",
-    "https://honoua-m015-frontend.onrender.com": "jn_m015",
+SCREENS = {
+    "home", "eco_select", "scan_impact", "suivi_co2", "catalogue", "catalog",
+    "product", "cart", "guidance", "search", "qr", "consumer", "published",
+    "client-menu", "spatial", "m0", "mobile", "unknown",
+} | {f"{kind}-{part}" for kind in ("published", "mobile", "consumer")
+     for part in ("home", "search", "product", "cart", "qr", "guidance")}
+BROWSERS = {"chrome", "edge", "firefox", "safari", "opera", "other", "unknown"}
+ERROR_CODES = {
+    "javascript", "promise", "product_not_found", "product_unavailable", "qa056",
+    "qr_resolution_failed", "product_search_failed", "product_destination_failed",
+    "guidance_failed", "published_open_failed", "published_search_failed",
+    "published_guidance_failed", "mobile_search_failed", "mobile_guidance_failed",
+    "mobile_qr_failed",
 }
 Token = Annotated[
     str,
@@ -88,7 +98,7 @@ class Event(BaseModel, extra="forbid"):
     ] = "direct"
     device: Device = "unknown"
     browser: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
-    surface: Surface = "unknown"
+    surface: Literal["app_honoua", "jn_m9", "jn_m015"]
     journey: Annotated[
         str,
         StringConstraints(
@@ -102,14 +112,18 @@ class Event(BaseModel, extra="forbid"):
 
     @model_validator(mode="after")
     def safe_navigation_labels(self):
-        for field in ("page", "from_screen", "to_screen", "journey"):
-            value = getattr(self, field)
-            if value and ("://" in value or "?" in value or "#" in value or "\x00" in value):
-                raise ValueError("Utiliser un nom d'écran, sans URL ni paramètres")
-            if value and re.search(r"(^|[/_.-])(admin|administration)([/_.-]|$)", value.casefold()):
-                raise ValueError("Le parcours d'administration n'est pas collecté")
-        if re.search(r"(Mozilla/|AppleWebKit/|Gecko/|Chrome/)", self.browser, re.IGNORECASE):
-            raise ValueError("Le navigateur doit être normalisé")
+        if any(s is not None and s not in SCREENS for s in (self.page, self.from_screen, self.to_screen)):
+            raise ValueError("Écran inconnu")
+        if self.journey not in {"shopping", "discovery", "unknown", "consumer", "published"}:
+            raise ValueError("Parcours inconnu")
+        if self.source not in {"linkedin", "direct", "referral", "qr", "other", "organic"}:
+            raise ValueError("Source inconnue")
+        if self.browser.lower() not in BROWSERS:
+            raise ValueError("Navigateur inconnu")
+        if self.event_type == "navigation" and not (self.from_screen and self.to_screen):
+            raise ValueError("Transition incomplète")
+        if self.event_type == "page_view" and not self.page:
+            raise ValueError("Écran obligatoire")
         return self
 
 
@@ -139,50 +153,13 @@ router = APIRouter(
 DB = Annotated[Session, Depends(accounts.get_accounts_db)]
 
 
-def allowed_collection_origins() -> set[str]:
-    raw = os.environ.get("TRACKING_ANALYTICS_ALLOWED_ORIGINS", "")
-    values = {item.strip() for item in raw.split(",") if item.strip()}
-    if "*" in values:
-        raise HTTPException(503, "Origines de collecte invalides")
-    return values
-
-
-def validate_collection_origin(request: Request, surface: str) -> None:
-    allowed = allowed_collection_origins()
-    if not allowed:
-        raise HTTPException(503, "Origines de collecte non configurées")
-    origin = request.headers.get("origin")
-    if not origin:
-        return
-    if origin not in allowed:
-        raise HTTPException(403, "Origine de collecte refusée")
-    expected = KNOWN_SURFACE_ORIGINS.get(origin)
-    if expected and expected != surface:
-        raise HTTPException(422, "Origine et surface incohérentes")
-
-ALLOWED_DATA = {
-    "error_code",
-    "outcome",
-    "screen",
-    "cart_item_count",
-    "quantity",
-    "product_ref",
-    "query_ref",
-    "qr_ref",
-    "qr_type",
+LABELS = {
+    "error_code": ERROR_CODES,
+    "screen": SCREENS,
+    "outcome": {"success", "failure", "cancelled", "not_found"},
+    "qr_type": {"ean", "qr", "store", "product"},
 }
-SENSITIVE_KEYS = {
-    "password",
-    "token",
-    "authorization",
-    "ip",
-    "ip_address",
-    "email",
-    "phone",
-    "address",
-    "user_id",
-    "account_id",
-}
+
 
 
 def now() -> datetime:
@@ -201,19 +178,19 @@ def pseudonym(kind: str, value: str) -> str:
 
 
 def safe_data(data: dict[str, str | int | float | bool | None]) -> dict:
-    unknown = set(data) - ALLOWED_DATA
-    if unknown or any(key.casefold() in SENSITIVE_KEYS for key in data):
-        raise HTTPException(422, "Donnée de suivi interdite")
     result: dict[str, object] = {}
     for key, value in data.items():
-        if isinstance(value, str) and len(value) > 160:
-            raise HTTPException(422, "Donnée de suivi trop longue")
         if key in {"product_ref", "query_ref", "qr_ref"}:
-            if not isinstance(value, str) or not value:
+            if not isinstance(value, str) or not re.fullmatch(r"ref-[0-9a-f]{8,64}", value):
                 raise HTTPException(422, "Référence de suivi invalide")
-            result[key.removesuffix("_ref") + "_key"] = pseudonym(key.removesuffix("_ref"), value)
-        else:
+            kind = key.removesuffix("_ref")
+            result[kind + "_key"] = pseudonym(kind, value)
+        elif key in {"quantity", "cart_item_count"} and type(value) is int and 0 <= value <= 100000:
             result[key] = value
+        elif key in LABELS and isinstance(value, str) and value in LABELS[key]:
+            result[key] = value
+        else:
+            raise HTTPException(422, "Donnée de suivi interdite")
     return result
 
 
@@ -264,8 +241,13 @@ def auth_bridge_me(principal=Depends(director)):
 
 @router.post("/events", status_code=201)
 def event(payload: Event, request: Request, response: Response, db: DB):
-    validate_collection_origin(request, payload.surface)
+    if surface_for(request.headers) != payload.surface:
+        raise HTTPException(422, "Origine et surface incohérentes")
+    if request.query_params or request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(422, "JSON sans paramètres requis")
     actor = optional_actor(request, db)
+    if actor and actor.role == "director_jn":
+        raise HTTPException(403, "Administration non collectée")
     session_key = pseudonym("session", payload.client_session)
     visitor_key = pseudonym("visitor", payload.client_visitor or payload.client_session)
     data = safe_data(payload.data)
@@ -325,12 +307,12 @@ def event(payload: Event, request: Request, response: Response, db: DB):
             db.commit()
             return {"status": "recorded", "event_id": row[0], "session_id": session_key}
         existing = db.execute(
-            text("SELECT event_id::text,fingerprint FROM tracking_analytics_043.events WHERE dedupe_key=:dedupe"),
+            text("SELECT event_id::text,fingerprint,visitor_key FROM tracking_analytics_043.events WHERE dedupe_key=:dedupe"),
             {"dedupe": dedupe},
         ).first()
         if not existing:
             raise HTTPException(503, "Suivi indisponible")
-        if existing.fingerprint != fingerprint:
+        if existing.fingerprint != fingerprint or existing.visitor_key != visitor_key:
             raise HTTPException(409, "Identifiant événement déjà utilisé avec un contenu différent")
         db.rollback()
         response.status_code = 200
@@ -353,7 +335,8 @@ def summary(query: Annotated[AnalyticsQuery, Depends()], actor=Depends(director)
     bucket = {"day": "day", "week": "week", "month": "month"}[query.period]
     series = db.execute(
         text(f"""
-            SELECT date_trunc('{bucket}', occurred_at) AS bucket, count(*)::int AS visits,
+            SELECT date_trunc('{bucket}', occurred_at) AS bucket,
+                   count(*) FILTER (WHERE event_type='page_view')::int AS visits,
                    count(DISTINCT visitor_key)::int AS visitors,
                    count(DISTINCT session_key)::int AS sessions
             FROM tracking_analytics_043.events WHERE {where}
@@ -451,7 +434,7 @@ def xlsx(rows: list[dict]) -> bytes:
         return (str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 .replace('"', "&quot;"))
 
-    values = [CSV_COLUMNS] + [[row.get(col, "") for col in CSV_COLUMNS] for row in rows]
+    values = [CSV_COLUMNS] + [["" if row.get(col) is None else row[col] for col in CSV_COLUMNS] for row in rows]
     cells = []
     for row in values:
         cells.append("<row>" + "".join(f'<c t="inlineStr"><is><t>{esc(v)}</t></is></c>' for v in row) + "</row>")
