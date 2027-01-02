@@ -1,94 +1,159 @@
 ﻿
 console.log("[Honoua] build: 2026-01-09-H002");
 
-// ---- Telemetry (front) : buffer local + capture erreurs (safe, sans endpoint) ----
+// Analytics 059. Explicit build configuration only. No account or cart identifiers.
 (function () {
-  const KEY = 'honoua_telemetry_v1';
-  const MAX = 120;
-
-  function safeNowISO() {
-    try { return new Date().toISOString(); } catch (_) { return null; }
+  'use strict';
+  const pages = new Map([
+    ['/', 'home'], ['/index.html', 'home'], ['/eco-select.html', 'eco_select'],
+    ['/scan-impact.html', 'scan_impact'], ['/suivi-co2.html', 'suivi_co2']
+  ]);
+  const screen = path => pages.get(path) || pages.get(path + '.html');
+  const page = screen(location.pathname);
+  function isPublic() {
+    if (!page || screen(location.pathname) !== page) return false;
+    const url = new URL(location.href);
+    const view = (url.searchParams.get('view') || '').toLowerCase();
+    return !view && !/admin|tracking|director|gestion/i.test(url.hash + url.search);
   }
+  if (!isPublic() || window.HonouaTelemetry || !window.HONOUA_TELEMETRY_URL) return;
+  let url;
+  try {
+    url = new URL(window.HONOUA_TELEMETRY_URL);
+    if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost','127.0.0.1'].includes(url.hostname))) ||
+        url.pathname !== '/tracking/admin/analytics/events' || url.username || url.password ||
+        url.search || url.hash || !window.crypto?.randomUUID) return;
+  } catch (_) { return; }
 
-  function safeGetStore() {
-    try {
-      const raw = localStorage.getItem(KEY);
-      const arr = raw ? JSON.parse(raw) : [];
-      return Array.isArray(arr) ? arr : [];
-    } catch (_) {
-      return [];
+  const allowed = new Set(['session_start', 'page_view', 'navigation', 'product_search',
+    'product_view', 'qr_scan', 'cart_add', 'guidance_start', 'error', 'abandonment']);
+  const screens = new Set(pages.values());
+  const failures = new Set(['javascript', 'promise', 'product_not_found', 'product_unavailable']);
+  const key = 'honoua.analytics.059.';
+  const read = (store, name) => {
+    try { return window[store].getItem(key + name); } catch (_) { return null; }
+  };
+  const write = (store, name, value) => {
+    try { window[store].setItem(key + name, value); } catch (_) {}
+  };
+  const opaque = value => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+  let visitor = read('localStorage', 'visitor');
+  if (!opaque(visitor)) {
+    visitor = crypto.randomUUID();
+    write('localStorage', 'visitor', visitor);
+  }
+  function attribution() {
+    const source = (new URL(location.href).searchParams.get('utm_source') || '').trim().toLowerCase();
+    let host = '';
+    try { host = new URL(document.referrer).hostname; } catch (_) {}
+    if (source === 'linkedin' || /(^|\.)(linkedin\.com|lnkd\.in)$/.test(host)) return 'linkedin';
+    if (source === 'qr') return 'qr';
+    return host && host !== location.hostname ? 'referral' : 'direct';
+  }
+  const ua = navigator.userAgent;
+  const browser = /Firefox|FxiOS/i.test(ua) ? 'Firefox' : /Edg/i.test(ua) ? 'Edge'
+    : /OPR\//i.test(ua) ? 'Opera' : /Chrome|Chromium|CriOS/i.test(ua) ? 'Chrome'
+    : /Safari/i.test(ua) ? 'Safari' : 'other';
+  const device = /iPad|Tablet|Android(?!.*Mobile)/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'tablet'
+    : /Mobile|iPhone|iPod/i.test(ua) ? 'mobile' : 'desktop';
+  let session = read('sessionStorage', 'session');
+  let source = read('sessionStorage', 'source');
+  let previous = read('sessionStorage', 'page');
+  let last = Number(read('sessionStorage', 'last'));
+  const idle = 30 * 60 * 1000;
+
+  async function send(body) {
+    // One retry with the exact same bytes, including client_event_id.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await fetch(url.href, {
+          method:'POST', headers:{'Content-Type':'application/json'}, body, keepalive:true,
+          credentials:'omit', referrerPolicy:'no-referrer', redirect:'error', cache:'no-store'
+        });
+        await response.arrayBuffer();
+        if (response.status < 500) return;
+      } catch (_) { /* Network failure must not block a consumer action. */ }
+      if (!attempt) await new Promise(resolve => setTimeout(resolve, 300));
     }
   }
-
-  function safeSetStore(arr) {
-    try { localStorage.setItem(KEY, JSON.stringify(arr)); } catch (_) {}
-  }
-
-  function sendIfConfigured(evt) {
-    // Optionnel (désactivé tant que HONOUA_TELEMETRY_URL n'existe pas)
-    const url = (window.HONOUA_TELEMETRY_URL && String(window.HONOUA_TELEMETRY_URL).trim()) || '';
-    if (!url) return;
-
-    try {
-      const payload = JSON.stringify(evt);
-      if (navigator.sendBeacon) {
-        navigator.sendBeacon(url, payload);
-      } else {
-        fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true })
-          .catch(() => {});
-      }
-    } catch (_) {}
-  }
-
-  function track(event, data) {
-    const evt = {
-      t: safeNowISO(),
-      event: String(event || 'event'),
-      path: (typeof location !== 'undefined' ? location.pathname : null),
-      data: data || null
+  function emit(type, fields = {}) {
+    const event = {
+      client_session:session, client_visitor:visitor, client_event_id:crypto.randomUUID(),
+      event_type:type, surface:'app_honoua', page, device, browser, source, journey:'shopping', data:{}
     };
-
-    const arr = safeGetStore();
-    arr.push(evt);
-    if (arr.length > MAX) arr.splice(0, arr.length - MAX);
-    safeSetStore(arr);
-
-    // envoi optionnel
-    sendIfConfigured(evt);
+    if (type === 'navigation') {
+      if (!screens.has(fields.from_screen) || fields.from_screen === page) return;
+      event.from_screen = fields.from_screen;
+      event.to_screen = page;
+    }
+    if (type === 'error') {
+      if (!failures.has(fields.error_code)) return;
+      event.data.error_code = fields.error_code;
+    }
+    void send(JSON.stringify(event));
   }
-
-  function dump() { return safeGetStore(); }
-  function clear() { safeSetStore([]); }
-
-  // Expose API (debug)
-  window.HonouaTelemetry = { track, dump, clear };
-
-  // Page view (1 event)
-  track('page_view', { ua: (navigator && navigator.userAgent) ? navigator.userAgent : null });
-
-  // Erreurs JS
-  window.addEventListener('error', function (e) {
-    try {
-      track('js_error', {
-        message: e && e.message ? String(e.message) : 'error',
-        filename: e && e.filename ? String(e.filename) : null,
-        lineno: e && typeof e.lineno === 'number' ? e.lineno : null,
-        colno: e && typeof e.colno === 'number' ? e.colno : null
-      });
-    } catch (_) {}
+  function track(type, fields) {
+    if (!allowed.has(type) || !isPublic() || type === 'session_start') return;
+    const now = Date.now();
+    if (!opaque(session) || !['direct','linkedin','qr','referral'].includes(source) ||
+        !Number.isFinite(last) || last > now || now - last >= idle) {
+      previous = null;
+      session = crypto.randomUUID();
+      source = attribution();
+      write('sessionStorage', 'session', session);
+      write('sessionStorage', 'source', source);
+      emit('session_start');
+    }
+    last = now;
+    write('sessionStorage', 'last', String(last));
+    if (type === 'page_view') {
+      if (previous && previous !== page) emit('navigation', {from_screen:previous});
+      write('sessionStorage', 'page', page);
+      previous = page;
+    }
+    emit(type, fields);
+  }
+  window.HonouaTelemetry = Object.freeze({track});
+  track('page_view');
+  let internal = false, abandoned = false, pending = false;
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+      internal = abandoned = false;
+      previous = read('sessionStorage', 'page');
+      session = read('sessionStorage', 'session');
+      source = read('sessionStorage', 'source');
+      last = Number(read('sessionStorage', 'last'));
+      track('page_view');
+    }
   });
-
-  // Promises rejetées
-  window.addEventListener('unhandledrejection', function (e) {
-    try {
-      const reason = e && e.reason ? e.reason : null;
-      track('unhandled_rejection', {
-        reason: reason ? String(reason) : null
-      });
-    } catch (_) {}
+  document.addEventListener('click', event => {
+    const target = event.target.closest?.('[data-page], [data-target], a[href], [data-guidance-start]');
+    if (!target) return;
+    if (target.matches('[data-guidance-start]')) track('guidance_start');
+    if (target.matches('[data-page],[data-target]') ||
+        (target.origin === location.origin && screen(target.pathname))) {
+      internal = true;
+      setTimeout(() => { internal = false; }, 1200);
+    }
+  }, true);
+  window.navigation?.addEventListener('navigate', e => {
+    const next = new URL(e.destination.url);
+    internal = next.origin === location.origin && !!screen(next.pathname);
   });
+  document.addEventListener('input', e => {
+    if (e.target.id === 'eanInput') pending = !!e.target.value.trim();
+  });
+  window.addEventListener('cart-confirmed', () => { pending = false; });
+  window.addEventListener('pagehide', () => {
+    if (!internal && pending && !abandoned) {
+      abandoned = true;
+      track('abandonment');
+    }
+  });
+  window.addEventListener('error', () => track('error', {error_code:'javascript'}));
+  window.addEventListener('unhandledrejection', () => track('error', {error_code:'promise'}));
 })();
-
 
 (async () => {
   // ---- UI: reserve space for bottom footer nav (mobile safe area) ----
@@ -457,6 +522,7 @@ try { await video.play(); } catch (_) { /* iOS peut "jouer" malgré l’exceptio
       if (window.__HONOUA_SCAN_LOCK__) return;
       window.__HONOUA_SCAN_LOCK__ = true;
       console.log('[Scan OK]', ean);
+      window.HonouaTelemetry?.track('qr_scan');
 
         // On traite l’EAN (même chemin que manuel)
         if (typeof fetchCo2ForEan === 'function') {
@@ -765,6 +831,7 @@ function showScannerError(text, persistent = false) {
 
     // Appel direct au service CO₂
     if (typeof fetchCo2ForEan === 'function') {
+      window.HonouaTelemetry?.track('product_search');
       fetchCo2ForEan(raw);
     } else {
       console.warn('[Honoua] fetchCo2ForEan n’est pas défini');
@@ -818,7 +885,8 @@ function showScannerError(text, persistent = false) {
     $co2Content.classList.add('hidden');
   }
 
-  function setCo2Error(message){
+  function setCo2Error(message, error_code = 'product_unavailable'){
+    window.HonouaTelemetry?.track('error', {error_code});
     if(!$co2Card) return;
     $co2Badge.textContent = 'Données indisponibles';
     $co2Empty.textContent = message || `Nous n’avons pas encore de données CO₂ pour ce produit.`;
@@ -1117,7 +1185,7 @@ if (frCode === 'FR') {
         }
       } catch (_) {}
 
-      setCo2Error(detail);
+      setCo2Error(detail, 'product_not_found');
 
             // Message non bloquant (robuste) : on tente tous les canaux disponibles
       if (typeof window.updateEcoSelectMessage === "function") {
@@ -1153,6 +1221,9 @@ if (frCode === 'FR') {
 
     // 1)¸après la Mise à  jour de la carte CO2‚ (comportement existant)
     renderCo2Result(data);
+    if ($co2Card && $co2Content && !$co2Content.classList.contains('hidden')) {
+      window.HonouaTelemetry?.track('product_view');
+    }
 
     // A55.10 — Message succès
 if (typeof data.co2_kg_total === "number") {
@@ -2161,6 +2232,7 @@ const categoryRaw = Array.isArray(categoryRawCandidate)
 
     item.last_scan_at = now;
   }
+  if (document.getElementById('co2-cart-validate-btn')) window.HonouaTelemetry?.track('cart_add');
 }
 
    
@@ -4350,6 +4422,7 @@ function aggregateHistoryByPeriod(items) {
    * Récupére l'historique et met à  jour le bloc Budget.
    */
   async function refreshBudgetFromApi() {
+    if (document.body.classList.contains('suivico2-page')) return; // A07 V11: dashboard owner
     const $budgetStatus = document.getElementById('budget-status');
 
     if (!$budgetStatus || typeof cartSync === 'undefined') return;
@@ -4724,6 +4797,7 @@ function setupEvolutionPeriodToggle() {
 /* -------- 7) Initialisation -------- */
 
 document.addEventListener("DOMContentLoaded", () => {
+  if (document.body.classList.contains('suivico2-page')) return;
   setupEvolutionPeriodToggle();
   refreshEvolution("month");
 });
@@ -4751,7 +4825,7 @@ function personalChallenges(rows, now = new Date(), error = '') {
   if (!reason && periods.some(group=>!group.length))
     reason='Il faut des paniers enregistrés en '+label(last-1)+' et en '+label(last)+'.';
   function compare(icon,name,field,unit,scale) {
-    const card={icon,name,status:'attente',message:reason};
+    const card={icon,name,status:'non_qualifiable',message:reason};
     if (reason) return card;
     if (periods.some(group=>group.some(r=>!Number.isFinite(r[field]) || r[field]<=0)))
       return {...card,message:'Mesure nulle ou manquante. Comparaison indisponible.'};
@@ -4766,7 +4840,7 @@ function personalChallenges(rows, now = new Date(), error = '') {
   }
   return [
     compare('🌱','Réduire de 10 % le CO₂ des paniers','total_co2_g','kg CO₂e',1),
-    {icon:'🌍',name:'Une semaine 100 % locale',status:'indisponible',
+    {icon:'🌍',name:'Une semaine 100 % locale',status:'non_qualifiable',
      message:'Le suivi ne fournit pas l’origine de chaque produit.'},
     compare('🚲','Réduire de 10 % la distance cumulée','total_distance_km','km',100)
   ];
@@ -4775,21 +4849,21 @@ function personalChallenges(rows, now = new Date(), error = '') {
 // 2) Helpers d'affichage
 function getChallengeStatusMeta(status) {
   switch (status) {
-    case "attente": return {label:"En attente",className:""};
-    case "indisponible": return {label:"Indisponible",className:""};
+    case "qualifiable": return {label:"Qualifiable",className:"status-en-cours"};
+    case "non_qualifiable": return {label:"Non qualifiable",className:""};
     case "reussi":
       return { label: "Réussi", className: "status-reussi" };
     case "non_atteint":
       return { label: "Non atteint", className: "status-non-atteint" };
-    case "en_cours":
     default:
-      return { label: "En cours", className: "status-en-cours" };
+      return { label: "Non qualifiable", className: "" };
   }
 }
 
 function createCo2ChallengeCard(challenge) {
   const card = document.createElement("div");
   card.className = "co2-challenge-card";
+  card.dataset.status = challenge.status;
 
   const meta = getChallengeStatusMeta(challenge.status);
   const progress = Math.max(0, Math.min(challenge.progressPct || 0, 100));
@@ -4863,32 +4937,12 @@ if (renderedCount === 0) {
 }
 
 function setupCo2ChallengesMvp() {
-  const btn = document.getElementById('co2-challenges-refresh');
-  const list = document.getElementById('co2-challenges-list');
-  if (!btn || !list || btn.dataset.ready) return;
-  btn.dataset.ready='1';
-  let request=0;
-  async function refresh() {
-    const current=++request;
-    btn.disabled=true;
-    list.textContent='Lecture des paniers enregistrés…';
-    try {
-      const rows=await cartSync.read(200);
-      if (current===request) renderCo2ChallengesList(personalChallenges(rows));
-    } catch (e) {
-      const reason=e.code===401 ? 'Session indisponible. Accès au suivi suspendu.' :
-        'Lecture du suivi impossible. Réessayez la mise à jour.';
-      if (current===request) renderCo2ChallengesList(personalChallenges([],new Date(),reason));
-    } finally {
-      if (current===request) btn.disabled=false;
-    }
-  }
-  btn.addEventListener('click',refresh);
-  window.addEventListener('cart-confirmed',refresh);
-  window.addEventListener('pageshow',e=>{ if(e.persisted) refresh(); });
-  refresh();
+  return window.honouaHistory?.refresh();
 }
 window.setupCo2ChallengesMvp=setupCo2ChallengesMvp;
+window.honouaChallengeView = {
+  render: (rows, now, reason) => renderCo2ChallengesList(personalChallenges(rows, now, reason))
+};
 
 
 

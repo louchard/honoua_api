@@ -175,19 +175,13 @@
         </div>
       </div>
 
-      <h3>Serveur · 50 derniers paniers</h3>
+      <h3>Serveur · jusqu’à 200 derniers paniers</h3>
       <p role="status" id="sync-status"></p>
-      <div id="sync-list" aria-live="polite"></div>
-      <button type="button" id="sync-refresh">Actualiser</button>
-      <h3>Archives de ce navigateur</h3>
-      <p>Les détails locaux ne sont pas transmis. Un panier local peut aussi figurer sur le serveur.</p>
-      <div id="co2-cart-history-list" class="co2-cart-history-list">
-         <p class="co2-cart-history-empty">
-    Chargement de votre historique...
-        </p>
+      <div id="sync-list" aria-live="polite">
+        <div id="co2-cart-history-list" class="co2-cart-history-list">Chargement de votre historique…</div>
       </div>
-
-      <div id="co2-cart-history-detail" class="co2-cart-history-detail hidden"></div>
+      <button type="button" id="sync-refresh">Actualiser</button>
+      <p>Seuls les paniers confirmés par le serveur alimentent le Suivi CO₂. Les archives locales ne sont ni utilisées ni effacées.</p>
     </section>
 
     <!-- BLOC 4 – Défis CO₂ -->

@@ -1,0 +1,63 @@
+HONOUA-ANALYTICS-INTEGRATION-059  |  2 janvier 2027, heure de Paris
+Local uniquement • PostgreSQL 16.2 • HTTP sur boucle locale • aucun accès applicatif distant
+
+Extraits des sorties de test, limités aux contrôles et au navigateur.
+Les tests s’arrêtent sur échec. Les lignes PASS sont des groupes de contrôles.
+Les avertissements de dépendances et messages de démarrage ont été omis.
+
+SOCLE EXISTANT   test056.py   ·   sortie 0   ·   8 groupes PASS
+FastAPI TestClient et cluster PostgreSQL temporaire distinct.
+
+PASS | trois origines strictes et surfaces distinctes
+PASS | événements publics et authentifiés avec rôle serveur
+PASS | pseudonymes, idempotence et rejeu
+PASS | agrégations, filtres page/source/appareil/parcours
+PASS | sessions, erreurs, abandons, CSV et XLSX
+PASS | payloads invalides et parcours administration refusés
+PASS | partenaire fictif 403 et routes admin protégées
+PASS | rollback 056 puis réapplication sans perte de lignes
+
+INTÉGRATION   test059.py   ·   sortie 0   ·   23 groupes PASS   ·   guidage N/A
+app.main:app, Uvicorn, Chromium, module 044 à l’empreinte vérifiée, base locale jetable.
+La mire vidéo est un stimulus pour le lecteur réel. Aucune réponse HTTP substituée.
+La seconde session peut quitter la page avant la réponse à l’abandon. Le serveur
+compte les statuts HTTP et les assertions vérifient ensuite les lignes en base.
+
+PASS | PostgreSQL 16.2 sur boucle locale
+PASS | Migration 056 appliquée deux fois, ligne 043 conservée, surface et index vérifiés
+PASS | Build de recette contrôlé hors ligne, configuration préalable sur les quatre écrans
+Chromium 131.0.6778.85
+PASS | Profil Chromium vierge, session_start et page_view reçus en HTTP 201
+PASS | Entrées administration par vue et fragment, zéro requête de collecte
+PASS | Lecture ZXing du QR de test sur flux vidéo de laboratoire, détection unique
+PASS | Témoin A07, ScanImpact, panier, historique, préférences et EcoSelect
+PASS | Non-régression A07, mêmes données affichées, refus du second ajout, un reçu par visite
+PASS | 23 POST navigateur en HTTP 201, aucun en-tête Cookie, Authorization ou Referer de collecte
+PASS | linkedin | cart_add=1, error=1, navigation=3, page_view=4, product_search=4, product_view=3, session_start=1
+PASS | direct | abandonment=1, cart_add=1, page_view=1, product_view=1, qr_scan=1, session_start=1
+PASS | Deux sessions et visiteurs distincts, HMAC session, visiteur et déduplication recalculés
+N/A | guidance_start, aucun contrôle de guidage dans les pages publiques A07
+PASS | OPTIONS sur les quatre origines 200, origine interdite 403, incohérence de surface 422
+PASS | Recette HTTPS seule, origine autorisée 200 sur rejeu, app publique écartée, autre surface 422
+PASS | Format 057C obsolète, champs privés, rôle injecté et admin rejetés
+PASS | Rejeu identique 200 puis quatre rejeux concurrents 200, contenu ou visiteur contradictoire 409
+PASS | Sessions HTTP réelles locales, assertion signée 050 admise, anonyme 401 et magasin 403 sur 7 lectures
+PASS | Directeur, 23 événements, 5 pages vues, 2 sessions, 2 visiteurs, 1 scan, 1 erreur, 1 abandon
+PASS | Agrégations jour/semaine/mois, filtres, état vide et deux détails de session conformes
+PASS | CSV et XLSX relus, mêmes 23 lignes et colonnes, identifiants client absents
+PASS | Panneau React 044 réel via CORS, 5/2/2/1, filtre LinkedIn, détail et deux téléchargements de 17 lignes
+PASS | Aucun appel Analytics events depuis le panneau Directeur
+PASS | Collecte désactivée, mauvaise configuration refusée, origine retirée 403, 24 lignes inchangées
+
+Versions utilisées pour le banc local
+Python 3.12.16, pgserver 0.1.4, FastAPI 0.141.1, Starlette 1.6.0,
+Pydantic 2.13.4, SQLAlchemy 2.1.10, psycopg2-binary 2.9.13, HTTPX 0.28.1,
+Uvicorn 0.52.1, Playwright 1.62.0, ReportLab 4.4.10, Pillow 13.0.0,
+React et React DOM 19.0.0, esbuild 0.24.0.
+
+Écart à qualifier sur la cible
+Le dépôt fixe Uvicorn 0.30.6. Le banc disponible fournit 0.52.1.
+La version du dépôt n’a pas été modifiée. Les avertissements de migration
+Pydantic et de dépréciation de TestClient n’ont pas interrompu les tests.
+La capture montre le composant original monté en isolation, sans portail M9.
+La connexion distante au portail et les conditions réelles du réseau Render restent à qualifier.
